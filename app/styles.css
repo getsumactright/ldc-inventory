@@ -353,3 +353,6 @@ button.row { width: 100%; background: none; border: 0; border-top: 1px solid var
 /* bottom-bar buttons size to their words, so a short button never wraps; the main one takes the rest */
 .stick .btn { flex: 1 1 auto; white-space: nowrap; }
 .stick .btn.grow { flex: 3 1 auto !important; }
+/* inside the phone apps the page reaches the top of the screen: keep clear of the clock and camera */
+.shell { padding-top: env(safe-area-inset-top); }
+@media (min-width: 900px) { .nav { padding-top: max(18px, env(safe-area-inset-top)); } }

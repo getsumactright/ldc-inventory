@@ -1,0 +1,7 @@
+{
+  "appId": "com.wecanbuildthat.ldcinventory",
+  "appName": "LDC Inventory",
+  "webDir": "app",
+  "ios": { "contentInset": "never" },
+  "android": { "allowMixedContent": false }
+}

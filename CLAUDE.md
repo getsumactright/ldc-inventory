@@ -23,6 +23,24 @@ The repo is public.
 - The Stitch screenshots in `.stitch/designs/` show the real hall name and item names. The owner
   chose to publish them; they contain no serial numbers, address or passwords.
 
+## Phone apps (Capacitor, 2026-12-14)
+
+The same `app/` files also ship as iPhone and Android apps, wrapped with Capacitor 9
+(`capacitor.config.json`, `ios/`, `android/`). App id `com.wecanbuildthat.ldcinventory`, name
+"LDC Inventory", Apple team K5R9MRG5LS. The owner chose private distribution: an unlisted App
+Store app for iPhones (TestFlight meanwhile) and Google Play closed testing for Android.
+
+- After any change in `app/`, run `npx cap sync` so both projects get the new files.
+- iOS uses Swift Package Manager (no CocoaPods). Build: open `ios/App/App.xcodeproj` in Xcode,
+  or `xcodebuild -project ios/App/App.xcodeproj -scheme App`.
+- Android needs Android Studio (JDK and SDK); none is installed on this Mac yet.
+- In the apps (`native` in `js/ui.js`), CSV files and bin labels go out through the phone's
+  share sheet (`@capacitor/share` + `@capacitor/filesystem`); labels become letter-size PNGs
+  because a phone app cannot use the browser's print. QR codes always carry the public site's
+  address (`SITE`), so labels printed anywhere match.
+- `app/privacy.html` is the privacy policy page the App Store listing links to.
+- Icons are generated from `assets/icon-only.png` with `npx @capacitor/assets generate`.
+
 ## Two tiers: Project inventory and LDC inventory (2026-12-14)
 
 The app always opens on `#/start`, which asks which side to work in (the client's rule: never

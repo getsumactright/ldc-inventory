@@ -69,7 +69,21 @@ function readFile(file) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsText(file); });
 }
 
+/* ---------- inside the iPhone or Android app ----------
+   The same files run as a web page and inside the native apps (Capacitor). In the apps, files
+   go out through the phone's own share sheet, which has Mail, Save to Files and Print. */
+const native = !!window.Capacitor?.isNativePlatform?.();
+const plugin = name => window.Capacitor?.Plugins?.[name] || window.Capacitor?.registerPlugin?.(name);
+async function shareNative(files, title, text) {
+  const fs = plugin('Filesystem'), share = plugin('Share');
+  const uris = [];
+  for (const f of files) uris.push((await fs.writeFile({ path: f.name, data: f.data, directory: 'CACHE', ...(f.base64 ? {} : { encoding: 'utf8' }) })).uri);
+  try { await share.share({ title, text, files: uris, dialogTitle: title }); return 'shared'; }
+  catch (e) { if (/cancel/i.test(e?.message || '')) return 'cancelled'; throw e; }
+}
+
 function download(name, text) {
+  if (native) return shareNative([{ name, data: text }], name, '');
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
@@ -79,6 +93,7 @@ function download(name, text) {
 // Hands the CSV to the device's share sheet (Mail is one tap away, with the file attached).
 // Where the browser cannot attach files, the file is saved and a blank email is opened instead.
 async function emailFile(name, text, subject, body) {
+  if (native) return shareNative([{ name, data: text }], subject, body);
   const file = new File([text], name, { type: 'text/csv' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: subject, text: body }); return 'shared'; }
@@ -926,7 +941,8 @@ VIEWS.ldcsetup = () => {
   };
 };
 
-const binUrl = b => `${location.origin}${location.pathname}#/bin/${b.id}`;
+const SITE = 'https://getsumactright.github.io/ldc-inventory/';
+const binUrl = b => `${SITE}#/bin/${b.id}`;
 function qrSvg(text) {
   const q = qrcode(0, 'M');
   q.addData(text); q.make();
@@ -1017,8 +1033,47 @@ VIEWS.labels = ([id]) => {
     <header class="top bar noprint"><a class="backlink" href="${id === 'all' ? '#/bins' : `#/bin/${id}`}">${ic('back')}Back</a><button class="btn small primary" data-act="print">${ic('print')}Print</button></header>
     <p class="sub noprint">Stick each label on the outside of its bin, where a phone can see it. Scanning it in the app opens that bin.</p>
     <div class="labels">${list.map(b => `<div class="label"><div class="lqr">${qrSvg(binUrl(b))}</div><div><b>${esc(b.tag)}</b><span>${esc(b.name)}</span><small>${esc(M.byId('rooms', b.parentId)?.name || '')} · LDC inventory</small></div></div>`).join('')}</div>`;
-  return { tab: 'more', modal: true, html, on: { print: () => window.print() } };
+  return {
+    tab: 'more', modal: true, html,
+    on: {
+      print: async () => {
+        if (!native) return window.print();
+        try {
+          const pages = labelPages(list);
+          await shareNative(pages.map((data, i) => ({ name: `bin-labels-${i + 1}.png`, data, base64: true })), 'Bin labels', '');
+        } catch { toast('The labels could not be shared.'); }
+      },
+    },
+  };
 };
+
+// Letter-size pages at 200 dpi, 2 × 5 labels a page, as base64 PNG.
+function labelPages(list) {
+  const W = 1700, H = 2200, PAD = 100, G = 40, cols = 2, rows = 5;
+  const lw = (W - 2 * PAD - G) / cols, lh = (H - 2 * PAD - G * (rows - 1)) / rows;
+  const pages = [];
+  for (let start = 0; start < list.length; start += cols * rows) {
+    const c = Object.assign(document.createElement('canvas'), { width: W, height: H });
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+    list.slice(start, start + cols * rows).forEach((b, i) => {
+      const lx = PAD + (i % cols) * (lw + G), ly = PAD + Math.floor(i / cols) * (lh + G);
+      x.setLineDash([12, 10]); x.strokeStyle = '#999'; x.lineWidth = 2; x.strokeRect(lx, ly, lw, lh); x.setLineDash([]);
+      const q = qrcode(0, 'M'); q.addData(binUrl(b)); q.make();
+      // A QR code needs a white border of four squares to scan reliably.
+      const n = q.getModuleCount(), cell = Math.floor((lh - 20) / (n + 8)), size = cell * n, qx = lx + cell * 4, qy = ly + (lh - size) / 2;
+      x.fillStyle = '#000';
+      for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(qx + k * cell, qy + r * cell, Math.ceil(cell), Math.ceil(cell));
+      const tx = qx + size + cell * 4, tw = lx + lw - tx - 20;
+      x.fillStyle = '#1F2124'; x.font = '700 64px Menlo, monospace'; x.fillText(b.tag, tx, ly + 120, tw);
+      x.font = '600 40px -apple-system, Helvetica, Arial, sans-serif'; x.fillText(b.name, tx, ly + 190, tw);
+      x.fillStyle = '#5C6066'; x.font = '30px -apple-system, Helvetica, Arial, sans-serif';
+      x.fillText(`${M.byId('rooms', b.parentId)?.name || ''} · LDC inventory`, tx, ly + 245, tw);
+    });
+    pages.push(c.toDataURL('image/png').split(',')[1]);
+  }
+  return pages;
+}
 
 let scanStream = null, scanRaf = 0, scanStop = true;
 function stopScan() {
@@ -1181,4 +1236,5 @@ M.load().then(() => {
   render();
 }).catch(e => { $('#app').innerHTML = `<p class="boot">This browser would not open on-device storage (${esc(e?.message || e)}). Private browsing windows often block it.</p>`; });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// The phone apps carry their files with them; only the website needs the offline helper.
+if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

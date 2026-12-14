@@ -1,0 +1,21 @@
+{
+  "name": "ldc-inventory",
+  "private": true,
+  "version": "1.0.0",
+  "description": "LDC Inventory as iPhone and Android apps. The app itself is plain files in app/; Capacitor wraps them.",
+  "scripts": {
+    "sync": "cap sync",
+    "ios": "cap open ios",
+    "android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/share": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}
