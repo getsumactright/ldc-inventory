@@ -3,7 +3,8 @@
 Equipment inventory app for LDC volunteers and Kingdom Halls. It stores everything on the
 device it runs on (laptop, iPad or phone). There is no server, no account and no sync: devices
 pass changes to each other as CSV files, and "Email CSV" hands the file to the device's share
-sheet or mail app. Barcode/QR scanning is out of scope by the owner's decision.
+sheet or mail app. LDC bins carry printed QR labels that the app scans (see "Two tiers");
+items themselves have no barcodes.
 
 - Repo: `getsumactright/ldc-inventory` (public). This folder is the git root.
 - Live: https://getsumactright.github.io/ldc-inventory/
