@@ -42,7 +42,22 @@ export const assets = () => inHall('assets').sort((a, b) => a.assetId.localeComp
 export const projects = () => inHall('projects').sort((a, b) => (b.started || '').localeCompare(a.started || ''));
 export const movements = () => inHall('movements').sort((a, b) => b.at.localeCompare(a.at));
 export const shares = () => inHall('shares').sort((a, b) => b.at.localeCompare(a.at));
-export const roomName = id => byId('rooms', id)?.name || 'No room';
+export const isLdc = (h = hall()) => h?.kind === 'ldc';
+export const ldcSpace = () => S.halls.find(h => h.kind === 'ldc') || null;
+export const projectHalls = () => S.halls.filter(h => h.kind !== 'ldc').sort((a, b) => a.name.localeCompare(b.name));
+const roomLabel = r => r.kind === 'bin' ? `${r.tag} ${r.name}` : r.name;
+export const roomName = id => { const r = byId('rooms', id); return r ? roomLabel(r) : 'No room'; };
+export const places = () => rooms().filter(r => r.kind !== 'bin');
+export const bins = placeId => rooms().filter(r => r.kind === 'bin' && (placeId === undefined || r.parentId === placeId))
+  .sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true }));
+// Places, each followed by its bins: the order lists and pickers use.
+export const storage = () => [...places().flatMap(p => [p, ...bins(p.id)]), ...bins().filter(b => !byId('rooms', b.parentId))];
+export const storageLabel = r => r.kind === 'bin' ? `${r.tag} · ${r.name}${byId('rooms', r.parentId) ? ' · ' + byId('rooms', r.parentId).name : ''}` : r.name;
+export const binByTag = tag => bins().find(b => b.tag.toLowerCase() === String(tag).trim().toLowerCase());
+
+// Custom details are [[label, value], …], kept as JSON in one CSV column.
+export const readExtra = v => { try { const x = typeof v === 'string' ? JSON.parse(v || '[]') : v; return Array.isArray(x) ? x.filter(e => Array.isArray(e) && e[0]) : []; } catch { return []; } };
+const writeExtra = x => (x && x.length ? JSON.stringify(x) : '');
 
 // Where an item stands right now, worked out from its movements.
 export function assetState(a) {
@@ -59,6 +74,7 @@ export function assetState(a) {
     where: out ? (last?.to || 'Out') : '',
     since: out ? last?.at : null,
     projectId: out ? (last?.projectId || '') : '',
+    hallRef: out ? (last?.toHallId || '') : '',
     history: hist.reverse(),
   };
 }
@@ -81,9 +97,16 @@ export function projectStats(p) {
   return { rows, taken, back, out: taken - back, stillOut: rows.filter(r => r.back < r.taken), done: rows.filter(r => r.back >= r.taken) };
 }
 
+// LDC things that are out at this Kingdom Hall project right now, in units.
+export function ldcAt(hallId) {
+  const l = ldcSpace();
+  if (!l) return 0;
+  return S.assets.filter(a => a.hallId === l.id).reduce((n, a) => { const st = assetState(a); return n + (st.hallRef === hallId ? st.out : 0); }, 0);
+}
+
 /* ---------- writing ---------- */
 
-const assetCode = (code, n) => `LDC-${code}-${String(n).padStart(4, '0')}`;
+const assetCode = (code, n) => code === 'LDC' ? `LDC-${String(n).padStart(4, '0')}` : `LDC-${code}-${String(n).padStart(4, '0')}`;
 
 export function nextAssetId() {
   const h = hall();
@@ -93,7 +116,7 @@ export function nextAssetId() {
 
 export async function createHall({ name, code, userName, roomNames, sheet }) {
   code = (code || name).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'HALL';
-  const h = await save('halls', { id: uid(), name, code });
+  const h = await save('halls', { id: uid(), name, code, kind: 'hall' });
   await setMeta('hallId', h.id);
   await setMeta('userName', userName);
   const names = [...roomNames];
@@ -119,8 +142,26 @@ export async function createHall({ name, code, userName, roomNames, sheet }) {
 }
 
 export async function addRoom(name) {
-  const existing = rooms().find(r => r.name.toLowerCase() === name.toLowerCase());
-  return existing || save('rooms', { id: uid(), hallId: hall().id, name, order: rooms().length });
+  const existing = rooms().find(r => r.kind !== 'bin' && r.name.toLowerCase() === name.toLowerCase());
+  return existing || save('rooms', { id: uid(), hallId: hall().id, name, order: rooms().length, kind: isLdc() ? 'place' : '' });
+}
+
+export async function createLdc({ userName, placeNames }) {
+  const h = await save('halls', { id: uid(), name: 'LDC inventory', code: 'LDC', kind: 'ldc' });
+  await setMeta('hallId', h.id);
+  if (userName) await setMeta('userName', userName);
+  for (const [i, n] of placeNames.entries()) await save('rooms', { id: uid(), hallId: h.id, name: n, order: i, kind: 'place' });
+  return h;
+}
+
+export function nextBinTag() {
+  const max = bins().reduce((n, b) => Math.max(n, parseInt(b.tag.replace(/\D/g, ''), 10) || 0), 0);
+  return `BIN-${String(max + 1).padStart(3, '0')}`;
+}
+
+export async function saveBin(fields, existing) {
+  const rec = existing ? { ...existing, ...fields } : { id: uid(), hallId: hall().id, order: rooms().length, kind: 'bin', ...fields };
+  return save('rooms', rec);
 }
 
 export async function saveAsset(fields, existing) {
@@ -143,13 +184,13 @@ export async function setProjectFinished(p, finished) {
 }
 
 // items: [{ asset, qty }]. One log entry per item.
-export async function logMovements({ type, items, to, toRoomId, projectId, by, notes }) {
+export async function logMovements({ type, items, to, toRoomId, toHallId, projectId, by, notes }) {
   const at = now();
   await setMeta('userName', by);
   for (const { asset, qty } of items) {
     const st = assetState(asset);
     const m = { id: uid(), hallId: hall().id, type, assetRef: asset.id, qty, by, at, notes: notes || '', toRoomId: '', projectId: '' };
-    if (type === 'out') { m.from = roomName(asset.roomId); m.to = to; m.projectId = projectId || ''; }
+    if (type === 'out') { m.from = roomName(asset.roomId); m.to = to; m.projectId = projectId || ''; m.toHallId = toHallId || ''; }
     else if (type === 'back') { m.from = st.where || 'Out'; m.to = roomName(asset.roomId); m.projectId = st.projectId; }
     else { m.from = roomName(asset.roomId); m.to = roomName(toRoomId); m.toRoomId = toRoomId; m.qty = asset.qty; }
     await save('movements', m);
@@ -162,33 +203,36 @@ export async function logMovements({ type, items, to, toRoomId, projectId, by, n
 
 const HEADER = ['record', 'id', 'hall_id', 'updated', 'name', 'code', 'order', 'asset_id', 'brand', 'model', 'serial', 'qty',
   'condition', 'room_id', 'last_inventoried', 'notes', 'started', 'finished', 'type', 'asset_ref', 'from', 'to',
-  'to_room_id', 'by', 'project_id', 'at'];
+  'to_room_id', 'by', 'project_id', 'at', 'kind', 'parent_id', 'tag', 'extra', 'to_hall_id'];
 
 const TO_ROW = {
-  halls: r => ({ record: 'hall', id: r.id, updated: r.updated, name: r.name, code: r.code }),
-  rooms: r => ({ record: 'room', id: r.id, hall_id: r.hallId, updated: r.updated, name: r.name, order: r.order ?? 0 }),
+  halls: r => ({ record: 'hall', id: r.id, updated: r.updated, name: r.name, code: r.code, kind: r.kind || 'hall' }),
+  rooms: r => ({ record: 'room', id: r.id, hall_id: r.hallId, updated: r.updated, name: r.name, order: r.order ?? 0, kind: r.kind || '', parent_id: r.parentId || '', tag: r.tag || '', extra: writeExtra(r.extra) }),
   assets: r => ({
     record: 'asset', id: r.id, hall_id: r.hallId, updated: r.updated, name: r.name, asset_id: r.assetId, brand: r.brand,
     model: r.model, serial: r.serial, qty: r.qty, condition: r.condition, room_id: r.roomId, last_inventoried: r.lastInventoried, notes: r.notes,
+    extra: writeExtra(r.extra),
   }),
   projects: r => ({ record: 'project', id: r.id, hall_id: r.hallId, updated: r.updated, name: r.name, started: r.started, finished: r.finished }),
   movements: r => ({
     record: 'movement', id: r.id, hall_id: r.hallId, updated: r.updated, type: r.type, asset_ref: r.assetRef, qty: r.qty,
     from: r.from, to: r.to, to_room_id: r.toRoomId, by: r.by, project_id: r.projectId, at: r.at, notes: r.notes,
+    to_hall_id: r.toHallId || '',
   }),
 };
 
 const FROM_ROW = {
-  hall: r => ['halls', { id: r.id, updated: r.updated, name: r.name, code: r.code }],
-  room: r => ['rooms', { id: r.id, hallId: r.hall_id, updated: r.updated, name: r.name, order: +r.order || 0 }],
+  hall: r => ['halls', { id: r.id, updated: r.updated, name: r.name, code: r.code, kind: r.kind || 'hall' }],
+  room: r => ['rooms', { id: r.id, hallId: r.hall_id, updated: r.updated, name: r.name, order: +r.order || 0, kind: r.kind || '', parentId: r.parent_id || '', tag: r.tag || '', extra: readExtra(r.extra) }],
   asset: r => ['assets', {
     id: r.id, hallId: r.hall_id, updated: r.updated, name: r.name, assetId: r.asset_id, brand: r.brand, model: r.model,
     serial: r.serial, qty: +r.qty || 1, condition: r.condition, roomId: r.room_id, lastInventoried: r.last_inventoried, notes: r.notes,
+    extra: readExtra(r.extra),
   }],
   project: r => ['projects', { id: r.id, hallId: r.hall_id, updated: r.updated, name: r.name, started: r.started, finished: r.finished }],
   movement: r => ['movements', {
     id: r.id, hallId: r.hall_id, updated: r.updated, type: r.type, assetRef: r.asset_ref, qty: +r.qty || 1, from: r.from,
-    to: r.to, toRoomId: r.to_room_id, by: r.by, projectId: r.project_id, at: r.at, notes: r.notes,
+    to: r.to, toRoomId: r.to_room_id, by: r.by, projectId: r.project_id, at: r.at, notes: r.notes, toHallId: r.to_hall_id || '',
   }],
 };
 

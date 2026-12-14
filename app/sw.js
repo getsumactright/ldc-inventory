@@ -1,8 +1,8 @@
 // Keeps the app usable with no connection. Network first, so updates arrive when online;
 // the cached copy is used when the network is unavailable.
-const CACHE = 'ldc-inventory-v1';
+const CACHE = 'ldc-inventory-v2';
 const SHELL = ['./', 'index.html', 'styles.css', 'icon.svg', 'manifest.webmanifest',
-  'js/ui.js', 'js/model.js', 'js/db.js', 'js/csv.js'];
+  'js/ui.js', 'js/model.js', 'js/db.js', 'js/csv.js', 'js/vendor/qrcode.mjs', 'js/vendor/jsQR.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

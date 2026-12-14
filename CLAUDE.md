@@ -23,10 +23,34 @@ The repo is public.
 - The Stitch screenshots in `.stitch/designs/` show the real hall name and item names. The owner
   chose to publish them; they contain no serial numbers, address or passwords.
 
+## Two tiers: Project inventory and LDC inventory (2026-12-14)
+
+The app always opens on `#/start`, which asks which side to work in (the client's rule: never
+skip it, except that a scanned bin link opens its bin).
+
+- **Project inventory** is a Kingdom Hall's own equipment: a `halls` record with `kind: 'hall'`
+  (older records have no `kind` and count as halls). A device can keep several; `#/halls`
+  picks one, and is skipped when there is only one.
+- **LDC inventory** is the team's own tools: one `halls` record with `kind: 'ldc'` and code
+  `LDC`, so its item numbers are `LDC-0001`. Set it up once and share it to other devices by
+  CSV, so every device has the same bin ids; two separately set-up LDC sides do not merge.
+- LDC storage is `rooms` records: `kind: 'place'` (a Connex) holds `kind: 'bin'` records
+  (`parentId`, `tag` like `BIN-014`). Items sit in a bin or directly in a place.
+- An LDC thing taken out to a Kingdom Hall project carries `toHallId` on its movement; that
+  hall's home shows how many LDC things are there (`ldcAt`).
+- Custom details: `extra` on items and bins, `[[label, value], …]`, JSON in one CSV column.
+- Bin labels (`#/labels/…`) print a QR code of the bin's URL (`…#/bin/<id>`). Scanning happens
+  in the app (`#/scan`): `BarcodeDetector` where the browser has it, else `js/vendor/jsQR.js`,
+  loaded only on that screen. On iPhone, scanning a label with the Camera app opens Safari,
+  which cannot see the installed app's data, so volunteers must use Scan inside the app.
+- The `projects` store (a job you check everything came back from) is shown as "Jobs" to avoid
+  clashing with "Project inventory". Code names are unchanged.
+- Each side exports its own CSV, because exports cover the open workspace only.
+
 ## Layout
 
 ```
-app/                  the whole app, plain HTML/CSS/ES modules, no build step, no dependencies
+app/                  the whole app, plain HTML/CSS/ES modules, no build step; two vendored QR libraries in js/vendor/
   index.html          shell; loads styles.css and js/ui.js
   js/db.js            IndexedDB wrapper (database "ldc-inventory")
   js/csv.js           CSV reader and writer

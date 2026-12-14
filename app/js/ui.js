@@ -1,5 +1,6 @@
 import * as M from './model.js';
 import { persist } from './db.js';
+import qrcode from './vendor/qrcode.mjs';
 
 /* ---------- small helpers ---------- */
 
@@ -32,6 +33,8 @@ const PATHS = {
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
   x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  qr: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 12h8"/>',
+  print: '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
 };
@@ -88,12 +91,12 @@ async function emailFile(name, text, subject, body) {
 
 /* ---------- shell and routing ---------- */
 
-const TABS = [['home', 'Home', 'home'], ['assets', 'Everything', 'box'], ['more', 'More', 'menu']];
+const TABS = [['start', 'Switch', 'swap'], ['home', 'Home', 'home'], ['assets', 'Everything', 'box'], ['more', 'More', 'menu']];
 
 function shell(view) {
   const h = M.hall();
   const unsent = h ? M.unsentCount() : 0;
-  const tab = ['home', 'assets'].includes(view.tab) ? view.tab : 'more';
+  const tab = ['home', 'assets', 'start'].includes(view.tab) ? view.tab : 'more';
   const nav = view.bare ? '' : `
     <nav class="nav">
       <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>LDC Inventory</span></div>
@@ -104,7 +107,7 @@ function shell(view) {
     </nav>`;
   // On a phone there is no tab bar: every screen has one way back, to Home.
   const homelink = view.bare || view.modal || view.split || view.tab === 'home' ? '' : `<a class="homelink" href="#/home">${ic('back')}Home</a>`;
-  return `<div class="shell ${view.bare ? 'bare' : ''}">${nav}<main class="view ${view.split ? 'split' : ''}" id="view">${homelink}${view.html}</main></div>`;
+  return `<div class="shell ${view.bare ? 'bare' : ''} ${!view.bare && M.isLdc() ? 'tier-ldc' : ''}">${nav}<main class="view ${view.split ? 'split' : ''}" id="view">${homelink}${view.html}</main></div>`;
 }
 
 const VIEWS = {};
@@ -113,7 +116,7 @@ const VIEWS = {};
    A PIN kept on this device keeps volunteers out of the coordinator screens by accident.
    It is a convenience lock, not security: there is no server, so anyone who clears the
    browser's data, or reads this code, can get past it. */
-const GATED = new Set(['more', 'projects', 'project', 'movements', 'share', 'item', 'setup', 'setpin']);
+const GATED = new Set(['more', 'projects', 'project', 'movements', 'share', 'item', 'setup', 'setpin', 'ldcsetup', 'bins', 'binedit', 'labels']);
 const LOCK_AFTER = 10 * 60 * 1000;
 let unlocked = false, unlockedAt = 0;
 const hasPin = () => !!M.S.meta.pin;
@@ -130,14 +133,15 @@ async function savePin(pin) {
 let current;
 
 function parseRoute() {
-  const [path, qs] = (location.hash.slice(1) || '/home').split('?');
+  const [path, qs] = (location.hash.slice(1) || '/start').split('?');
   return { parts: path.split('/').filter(Boolean), q: Object.fromEntries(new URLSearchParams(qs || '')) };
 }
 
 function render() {
   const { parts, q } = parseRoute();
-  let name = parts[0] || 'home';
-  if (!M.hall() || !VIEWS[name]) name = M.hall() ? 'home' : 'setup';
+  let name = parts[0] || 'start';
+  if (!VIEWS[name] || (!M.hall() && !['start', 'halls', 'setup', 'ldcsetup'].includes(name))) name = 'start';
+  current?.unmount?.();
   const gated = M.hall() && (GATED.has(name) || (name === 'log' && q.type === 'move'));
   if (gated && isOpen()) unlockedAt = Date.now();
   const view = gated && !isOpen() ? VIEWS.pin() : VIEWS[name](parts.slice(1), q);
@@ -151,7 +155,60 @@ function render() {
   // Enter in a search box must not submit the form around it.
   root.onkeydown = e => { if (e.key === 'Enter' && e.target.type === 'search') e.preventDefault(); };
   if (!view.keepScroll) window.scrollTo(0, 0);
+  view.mount?.(root);
 }
+
+/* ---------- Start: choose Project inventory or LDC inventory, every time the app opens ---------- */
+
+VIEWS.start = () => {
+  const ph = M.projectHalls(), l = M.ldcSpace();
+  const projSub = !ph.length ? 'Not set up yet' : ph.length === 1 ? `Open project: ${ph[0].name}` : `${ph.length} projects on this ${deviceName()}`;
+  let ldcSub = 'Not set up yet';
+  if (l) {
+    const out = M.S.assets.filter(a => a.hallId === l.id).reduce((n, a) => n + M.assetState(a).out, 0);
+    const nb = M.S.rooms.filter(r => r.hallId === l.id && r.kind === 'bin').length;
+    ldcSub = `${plural(nb, 'bin')} · ${out ? `${plural(out, 'thing')} out right now` : 'everything is in'}`;
+  }
+  const html = `
+    <span class="eyebrow">LDC Inventory</span>
+    <h1>What are you working on today?</h1>
+    <button class="tier proj" data-act="proj"><span class="tierhead"><span class="tierico">${ic('home')}</span>Project inventory</span>
+      <p>The Kingdom Hall's own equipment on the project we're working on.</p><small>${esc(projSub)}</small></button>
+    <button class="tier ldc" data-act="ldc"><span class="tierhead"><span class="tierico">${ic('box')}</span>LDC inventory</span>
+      <p>Our team's own tools and equipment, kept in the Connex and in bins.</p><small>${esc(ldcSub)}</small></button>
+    <p class="foot">${ic('phone')} Everything is saved on this ${deviceName()}</p>`;
+  return {
+    bare: true, tab: 'start', html,
+    on: {
+      proj: async () => {
+        if (!ph.length) return go('#/setup');
+        if (ph.length > 1) return go('#/halls');
+        await M.setMeta('hallId', ph[0].id); go('#/home');
+      },
+      ldc: async () => {
+        if (!l) return go('#/ldcsetup');
+        await M.setMeta('hallId', l.id); go('#/home');
+      },
+    },
+  };
+};
+
+VIEWS.halls = () => {
+  const ph = M.projectHalls();
+  const html = `
+    <header class="top bar"><a class="backlink" href="#/start">${ic('back')}Start</a><span></span></header>
+    <span class="eyebrow">Project inventory</span>
+    <h1>Which project?</h1>
+    <section class="card list">${ph.map(x => {
+      const out = M.S.assets.filter(a => a.hallId === x.id).reduce((n, a) => n + M.assetState(a).out, 0);
+      return `<button class="row tall" data-act="pick" data-id="${x.id}"><span><b>${esc(x.name)}</b>${x.id === M.S.meta.hallId ? '<small>Open last time</small>' : ''}</span>${out ? chip('out', `${plural(out, 'thing')} out`) : chip('in', 'Everything back')}${ic('chev')}</button>`;
+    }).join('')}</section>
+    <a class="btn" href="#/setup?new=1">${ic('plus')}Start a new project</a>`;
+  return {
+    bare: true, tab: 'start', html,
+    on: { pick: async el => { await M.setMeta('hallId', el.dataset.id); go('#/home'); } },
+  };
+};
 
 /* ---------- Home ---------- */
 
@@ -159,18 +216,24 @@ VIEWS.home = () => {
   const h = M.hall(), as = M.assets();
   const out = as.reduce((n, a) => n + M.assetState(a).out, 0);
   const unsent = M.unsentCount();
-  const hallPick = M.S.halls.length > 1
-    ? `<select class="hall-pick" data-hall aria-label="Hall">${M.S.halls.map(x => `<option value="${x.id}" ${x.id === h.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`
-    : `<p class="hallname">${esc(h.name)}</p>`;
+  const ldc = M.isLdc();
+  const where = {};
+  if (ldc) for (const a of as) { const st = M.assetState(a); if (st.out) where[st.where] = (where[st.where] || 0) + st.out; }
+  const ldcHere = ldc ? 0 : M.ldcAt(h.id);
   const html = `
-    <header class="top"><span class="eyebrow">LDC Inventory</span><span class="pill">${ic('phone')}Saved on this ${deviceName()}</span></header>
-    ${hallPick}
-    ${!as.length ? `<h1>Add your first item</h1><section class="card hint"><p>There is no equipment in this hall yet.</p><a class="btn primary" href="#/item/new">${ic('plus')}Add an item</a></section>` : `
+    <a class="homelink" href="#/start">${ic('back')}Start</a>
+    <header class="top"><span class="eyebrow">${ldc ? 'LDC inventory' : 'Project inventory'}</span><span class="pill">${ic('phone')}Saved on this ${deviceName()}</span></header>
+    ${ldc ? '' : `<p class="hallname">${esc(h.name)}</p>`}
+    ${!as.length ? `<h1>Add your first item</h1><section class="card hint"><p>${ldc ? 'There is no LDC equipment on the list yet.' : 'There is no equipment in this hall yet.'}</p>
+      <a class="btn primary" href="#/item/new">${ic('plus')}Add an item</a>${ldc ? `<a class="btn" href="#/bins">${ic('box')}Set up bins</a>` : ''}</section>` : `
     <h1>What are you doing?</h1>
+    ${ldc ? `<a class="choice scan" href="#/scan">${ic('qr')}<b>Scan a bin</b></a>` : ''}
     <a class="choice out" href="#/log?type=out">${ic('up')}<b>Taking things out</b></a>
     <a class="choice in" href="#/log?type=back">${ic('down')}<b>Bringing things back</b></a>
     <a class="choice plain" href="#/assets">${ic('box')}<b>See everything</b></a>
-    <a class="status ${out ? 'warn' : 'good'}" href="#/assets?f=${out ? 'out' : 'all'}">${ic(out ? 'up' : 'check')}${out ? `${plural(out, 'thing')} out right now` : 'Everything is here'}</a>`}
+    ${ldc && out ? `<section class="card list"><p class="sec inlist">Out right now</p>${Object.entries(where).sort((x, y) => y[1] - x[1]).map(([w, n]) => `<div class="row"><span><b>${esc(w)}</b></span><span class="outn">${plural(n, 'thing')}</span></div>`).join('')}</section>`
+      : `<a class="status ${out ? 'warn' : 'good'}" href="#/assets?f=${out ? 'out' : 'all'}">${ic(out ? 'up' : 'check')}${out ? `${plural(out, 'thing')} out right now` : 'Everything is here'}</a>`}
+    ${ldcHere ? `<p class="status ldc">${ic('box')}${plural(ldcHere, 'LDC thing')} here for this project</p>` : ''}`}
     ${unsent && hasPin() ? `<button class="status send" data-act="send">${ic('mail')}Send my changes (${unsent})</button>` : ''}
     <a class="morelink" href="#/more">${hasPin() && !isOpen() ? `${ic('lock')}Coordinator` : `${ic('menu')}More${unsent ? '<i class="dot"></i>' : ''}`}</a>`;
   return {
@@ -197,13 +260,14 @@ VIEWS.more = () => {
   const html = `
     <h1>More</h1>
     <section class="card list">
-      ${row('#/projects', 'folder', 'Projects', 'Check that everything came back from a job')}
+      ${M.isLdc() ? row('#/bins', 'box', 'Bins and places', 'Add bins, print their labels') : ''}
+      ${row('#/projects', 'folder', 'Jobs', 'Check that everything came back from a job')}
       ${row('#/movements', 'clock', 'History', 'Everything that was taken out or brought back')}
       ${row('#/share', 'share', 'Send or receive', unsent ? `${plural(unsent, 'change')} not sent yet` : 'Pass changes to another device by email', unsent)}
     </section>
     <section class="card list">
       ${row('#/item/new', 'plus', 'Add an item', 'Put a new piece of equipment on the list')}
-      ${row('#/setup?new=1', 'home', 'Set up another hall', 'Keep a second hall on this device')}
+      ${M.isLdc() ? '' : row('#/setup?new=1', 'home', 'Start a new project', 'Keep another Kingdom Hall project on this device')}
     </section>
     <section class="card list">
       ${row('#/setpin', 'lock', hasPin() ? 'Change the coordinator PIN' : 'Set a coordinator PIN', hasPin() ? 'Or turn the lock off' : 'Keep volunteers on the simple screens')}
@@ -228,9 +292,10 @@ function assetList(selId) {
     return !q || [a.name, a.brand, a.model, a.serial, a.assetId].some(v => (v || '').toLowerCase().includes(q));
   });
   if (!shown.length) return `<p class="empty">${as.length ? 'Nothing matches.' : 'No items yet.'}</p>`;
-  const groups = [...M.rooms(), { id: '', name: 'No room' }].map(r => [r, shown.filter(a => (a.roomId || '') === r.id)]).filter(g => g[1].length);
+  const ldc = M.isLdc();
+  const groups = [...(ldc ? M.storage() : M.rooms()), { id: '', name: ldc ? 'Not in a bin' : 'No room' }].map(r => [r, shown.filter(a => (a.roomId || '') === r.id)]).filter(g => g[1].length);
   return groups.map(([r, list]) => `
-    <h3 class="sec">${esc(r.name)} · ${list.length}</h3>
+    <h3 class="sec"><span>${r.kind === 'bin' ? `<a href="#/bin/${r.id}">${esc(M.storageLabel(r))}</a>` : esc(r.name)} · ${list.length}</span></h3>
     <section class="card list assets">${list.map(a => {
       const s = st.get(a.id);
       return `<a class="arow ${a.id === selId ? 'sel' : ''}" href="#/asset/${a.id}">
@@ -282,7 +347,8 @@ function assetDetail(a) {
   const st = M.assetState(a);
   const proj = st.projectId && M.byId('projects', st.projectId);
   const rows = [['Brand', a.brand], ['Model', a.model], ['Serial', a.serial ? `<span class="mono">${esc(a.serial)}</span>` : '<i>None recorded</i>', true],
-    ['Quantity', a.qty], ['Condition', a.condition], ['Home room', M.roomName(a.roomId)], ['Last inventoried', fdate(a.lastInventoried)], ['Notes', a.notes]];
+    ['Quantity', a.qty], ['Condition', a.condition], [M.isLdc() ? 'Kept in' : 'Home room', M.roomName(a.roomId)], ['Last inventoried', fdate(a.lastInventoried)], ['Notes', a.notes],
+    ...M.readExtra(a.extra)];
   return `
     <header class="top bar"><a class="backlink" href="#/assets">${ic('back')}Everything</a>${isOpen() ? `<a class="textbtn" href="#/item/${a.id}">Edit</a>` : '<span></span>'}</header>
     <section class="card">
@@ -343,7 +409,7 @@ function logCandidates() {
     const st = M.assetState(a);
     const max = L.type === 'out' ? st.inPlace : L.type === 'back' ? st.out : a.qty;
     return { a, st, max };
-  }).filter(c => c.max > 0);
+  }).filter(c => c.max > 0 && (!L.bin || c.a.roomId === L.bin));
 }
 
 function logItems() {
@@ -361,7 +427,8 @@ function logItems() {
   }).join('');
 }
 
-const destination = () => !L.to ? '' : L.to === 'Somewhere else' ? L.detail.trim() : (L.to !== 'Connex' && L.detail.trim() ? `${L.to}: ${L.detail.trim()}` : L.to);
+const destination = () => !L.to ? '' : L.to === 'Somewhere else' ? L.detail.trim() : (L.to !== 'Connex' && !L.toHallId && L.detail.trim() ? `${L.to}: ${L.detail.trim()}` : L.to);
+const roomChoices = () => M.isLdc() ? M.storage().map(r => [r.id, M.storageLabel(r)]) : M.rooms().map(r => [r.id, r.name]);
 
 function logSummary() {
   const n = Object.keys(L.sel).length, units = Object.values(L.sel).reduce((a, b) => a + b, 0);
@@ -371,19 +438,19 @@ function logSummary() {
 
 VIEWS.log = (_, q) => {
   if (L.key !== location.hash) {
-    L = { key: location.hash, type: q.type || 'out', sel: {}, to: '', detail: '', roomId: '', projectId: q.project || '', newProject: '', by: M.S.meta.userName || '', notes: '', q: '', from: q, all: false, skipHow: !!(q.asset || q.project), done: '' };
+    L = { key: location.hash, type: q.type || 'out', sel: {}, to: '', toHallId: '', detail: '', roomId: '', projectId: q.project || '', newProject: '', by: M.S.meta.userName || '', notes: '', q: '', from: q, bin: q.bin || '', all: false, skipHow: !!(q.asset || q.project), done: '' };
     if (q.asset) { const c = logCandidates().find(c => c.a.id === q.asset); if (c) L.sel[c.a.id] = c.max; }
     if (q.project && L.type === 'back') for (const c of logCandidates()) if (c.st.projectId === q.project) L.sel[c.a.id] = c.max;
     L.step = logSteps()[0];
   }
-  const leave = () => { L.key = ''; go(L.from.project ? `#/project/${L.from.project}` : L.from.asset ? `#/asset/${L.from.asset}` : '#/home'); };
+  const leave = () => { L.key = ''; go(L.from.project ? `#/project/${L.from.project}` : L.from.asset ? `#/asset/${L.from.asset}` : L.from.bin ? `#/bin/${L.from.bin}` : '#/home'); };
   const redraw = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };
 
   if (L.step === 'done') {
     return {
       modal: true,
       html: `<div class="done">${ic('check')}<h1>Done</h1><p>${esc(L.done)}</p></div>
-        <div class="stick col"><button class="btn primary" data-act="home">Back to start</button></div>`,
+        <div class="stick col"><button class="btn primary" data-act="home">Back to home</button></div>`,
       on: { home: () => { L.key = ''; go('#/home'); } },
     };
   }
@@ -394,9 +461,11 @@ VIEWS.log = (_, q) => {
   const title = {
     how: 'What is coming back?',
     items: L.type === 'out' ? 'What are you taking?' : L.type === 'back' ? 'Which ones are coming back?' : 'What are you moving?',
-    where: 'Where is it going?', room: 'Which room is its new home?', who: 'Who is doing this?',
+    where: 'Where is it going?', room: M.isLdc() ? 'Where does it go now?' : 'Which room is its new home?', who: 'Who is doing this?',
   }[L.step];
-  const dests = [['Connex', 'Storage container'], ['Another hall', 'Loaned out'], ['Off site', 'Repair or vendor'], ['Somewhere else', 'Type where']];
+  const dests = M.isLdc()
+    ? [...M.projectHalls().map(x => [x.name, 'Kingdom Hall project', x.id]), ['Off site', 'Repair or vendor'], ['Somewhere else', 'Type where']]
+    : [['Connex', 'Storage container'], ['Another hall', 'Loaned out'], ['Off site', 'Repair or vendor'], ['Somewhere else', 'Type where']];
   const body = {
     how: () => !cands.length ? `<p class="empty">Nothing is out right now, so there is nothing to bring back.</p>` : `
       <button class="choice in" data-act="all">${ic('check')}<b>Everything that is out</b><small>${plural(cands.reduce((x, c) => x + c.max, 0), 'thing')}</small></button>
@@ -405,18 +474,18 @@ VIEWS.log = (_, q) => {
       <label class="search">${ic('search')}<input type="search" data-lq placeholder="Find an item" value="${esc(L.q)}"></label>
       <section class="card list" id="picks">${logItems()}</section>`,
     where: () => `
-      <div class="tiles one">${dests.map(([d, sub]) => `<button type="button" class="tile ${L.to === d ? 'on' : ''}" data-act="to" data-v="${d}"><b>${d}</b><small>${sub}</small></button>`).join('')}</div>
-      ${L.to && L.to !== 'Connex' ? `<label class="field"><span>Where exactly?${L.to === 'Somewhere else' ? '' : ' (optional)'}</span><input data-k="detail" value="${esc(L.detail)}" placeholder="e.g. Maple Grove hall"></label>` : ''}`,
-    room: () => `<div class="tiles one">${M.rooms().map(r => `<button type="button" class="tile ${L.roomId === r.id ? 'on' : ''}" data-act="room" data-v="${r.id}"><b>${esc(r.name)}</b></button>`).join('')}</div>`,
+      <div class="tiles one">${dests.map(([d, sub, hid]) => `<button type="button" class="tile ${L.to === d ? 'on' : ''}" data-act="to" data-v="${esc(d)}" data-h="${hid || ''}"><b>${esc(d)}</b><small>${sub}</small></button>`).join('')}</div>
+      ${L.to && L.to !== 'Connex' && !L.toHallId ? `<label class="field"><span>Where exactly?${L.to === 'Somewhere else' ? '' : ' (optional)'}</span><input data-k="detail" value="${esc(L.detail)}" placeholder="e.g. Maple Grove hall"></label>` : ''}`,
+    room: () => `<div class="tiles one">${roomChoices().map(([id, label]) => `<button type="button" class="tile ${L.roomId === id ? 'on' : ''}" data-act="room" data-v="${id}"><b>${esc(label)}</b></button>`).join('')}</div>`,
     who: () => `
       <p class="summary">${esc(logSummary())}</p>
       <label class="field"><span>Your name</span><input data-k="by" value="${esc(L.by)}" autocomplete="name" placeholder="So the log shows who did this"></label>
-      ${L.type === 'out' ? `<details class="fold plainfold" ${L.projectId || L.notes ? 'open' : ''}><summary>Add a project or a note (optional)</summary>
-        <label class="field"><span>Project</span><select data-k="projectId">
-          <option value="">No project</option>
+      ${L.type === 'out' ? `<details class="fold plainfold" ${L.projectId || L.notes ? 'open' : ''}><summary>Add a job or a note (optional)</summary>
+        <label class="field"><span>Job</span><select data-k="projectId">
+          <option value="">No job</option>
           ${M.projects().filter(p => !p.finished || p.id === L.projectId).map(p => `<option value="${p.id}" ${L.projectId === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-          <option value="new" ${L.projectId === 'new' ? 'selected' : ''}>+ New project…</option></select></label>
-        ${L.projectId === 'new' ? `<label class="field"><span>New project name</span><input data-k="newProject" value="${esc(L.newProject)}" placeholder="e.g. Remodel 2026"></label>` : ''}
+          <option value="new" ${L.projectId === 'new' ? 'selected' : ''}>+ New job…</option></select></label>
+        ${L.projectId === 'new' ? `<label class="field"><span>New job name</span><input data-k="newProject" value="${esc(L.newProject)}" placeholder="e.g. Remodel 2026"></label>` : ''}
         <label class="field"><span>Note</span><input data-k="notes" value="${esc(L.notes)}" placeholder="Anything worth remembering"></label>
       </details>` : ''}`,
   }[L.step]();
@@ -443,7 +512,7 @@ VIEWS.log = (_, q) => {
       toggle: el => { const id = el.dataset.id; if (id in L.sel) delete L.sel[id]; else L.sel[id] = +el.dataset.max; redraw(); },
       inc: el => { L.sel[el.dataset.id] = Math.min(+el.dataset.max, L.sel[el.dataset.id] + 1); redraw(); },
       dec: el => { L.sel[el.dataset.id] = Math.max(1, L.sel[el.dataset.id] - 1); redraw(); },
-      to: el => { L.to = el.dataset.v; redraw(); },
+      to: el => { L.to = el.dataset.v; L.toHallId = el.dataset.h || ''; redraw(); },
       room: el => { L.roomId = el.dataset.v; redraw(); },
       finish: async () => {
         const items = Object.entries(L.sel).map(([id, qty]) => ({ asset: M.byId('assets', id), qty }));
@@ -451,11 +520,11 @@ VIEWS.log = (_, q) => {
         if (!L.by.trim()) return toast('Add your name so the log shows who did this.');
         let projectId = L.projectId;
         if (L.type === 'out' && projectId === 'new') {
-          if (!L.newProject.trim()) return toast('Give the new project a name.');
+          if (!L.newProject.trim()) return toast('Give the new job a name.');
           projectId = (await M.createProject(L.newProject.trim())).id;
         }
         const summary = logSummary().replace(/^Taking out/, 'Took out').replace(/^Bringing back/, 'Brought back').replace(/^Moving/, 'Moved');
-        await M.logMovements({ type: L.type, items, to: destination(), toRoomId: L.roomId, projectId, by: L.by.trim(), notes: L.notes.trim() });
+        await M.logMovements({ type: L.type, items, to: destination(), toRoomId: L.roomId, toHallId: L.toHallId, projectId, by: L.by.trim(), notes: L.notes.trim() });
         L.done = summary; L.step = 'done'; render();
         L.key = ''; // the next visit starts a fresh flow instead of showing this Done screen again
       },
@@ -504,7 +573,7 @@ VIEWS.movements = () => {
     <label class="search">${ic('search')}<input type="search" data-q placeholder="Search item, person or project" value="${esc(V.q)}"></label>
     <div class="chips">
       ${[['all', 'All'], ['out', 'Out'], ['back', 'Returned'], ['move', 'Moved']].map(([k, l]) => `<button class="fchip ${V.f === k ? 'on' : ''}" data-act="f" data-v="${k}">${l} ${n[k]}</button>`).join('')}
-      <select class="fchip" data-project aria-label="Project"><option value="">Any project</option>${M.projects().map(p => `<option value="${p.id}" ${V.project === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <select class="fchip" data-project aria-label="Job"><option value="">Any job</option>${M.projects().map(p => `<option value="${p.id}" ${V.project === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
     </div>
     <p class="lockline">${ic('lock')}Entries cannot be edited or deleted. To correct one, log a new movement.</p>
     <div id="mlist">${movementList()}</div>`;
@@ -535,13 +604,13 @@ VIEWS.projects = () => {
   };
   const group = (title, list) => list.length ? `<h3 class="sec">${title}</h3>${list.map(card).join('')}` : '';
   const html = `
-    <header class="top"><div><h1>Projects</h1><p class="sub">${esc(M.hall().name)}</p></div></header>
+    <header class="top"><div><h1>Jobs</h1><p class="sub">${esc(M.hall().name)}</p></div></header>
     <div class="chips">${[['open', 'Open', open.length], ['done', 'Finished', done.length], ['all', 'All', ps.length]].map(([k, l, c]) => `<button class="fchip ${P.f === k ? 'on' : ''}" data-act="f" data-v="${k}">${l} ${c}</button>`).join('')}</div>
     ${P.f !== 'done' ? group('Open', open) : ''}${P.f !== 'open' ? group('Finished', done) : ''}
     <form class="card hint">
-      <p>Start a project when equipment leaves for a job. It lets you check that everything came back.</p>
-      <label class="field"><span>New project name</span><input name="name" placeholder="e.g. Remodel 2026" required></label>
-      <button class="btn">${ic('plus')}New project</button>
+      <p>Start a job when equipment leaves for one. It lets you check that everything came back.</p>
+      <label class="field"><span>New job name</span><input name="name" placeholder="e.g. Remodel 2026" required></label>
+      <button class="btn">${ic('plus')}New job</button>
     </form>`;
   return {
     tab: 'projects', html,
@@ -572,9 +641,9 @@ VIEWS.project = ([id]) => {
     ${out ? `<a class="btn small" href="#/log?type=back&asset=${r.asset.id}">${ic('down')}Bring back</a>` : ''}
   </div>`;
   const html = `
-    <header class="top bar"><a class="backlink" href="#/projects">${ic('back')}Projects</a><span></span></header>
+    <header class="top bar"><a class="backlink" href="#/projects">${ic('back')}Jobs</a><span></span></header>
     <h1>${esc(p.name)}</h1><p class="sub">${esc(M.hall().name)} · started ${fdate(p.started)}${p.finished ? ' · finished ' + fdate(p.finished) : ''}</p>
-    ${!s.taken ? `<section class="card hint"><p>Nothing has been taken out for this project yet.</p><a class="btn primary" href="#/log?type=out&project=${p.id}">${ic('up')}Take items out</a></section>` : `
+    ${!s.taken ? `<section class="card hint"><p>Nothing has been taken out for this job yet.</p><a class="btn primary" href="#/log?type=out&project=${p.id}">${ic('up')}Take items out</a></section>` : `
     <section class="card ${s.out ? 'warn' : 'good'} verdict">
       <h2>${ic(s.out ? 'alert' : 'check')}${s.out ? 'Not everything is back' : 'Everything is back'}</h2>
       <p class="big">${s.back} <small>of ${plural(s.taken, 'unit')} back</small></p>${bar(s)}
@@ -584,7 +653,7 @@ VIEWS.project = ([id]) => {
     ${s.done.length ? `<details class="fold"><summary>${chip('in', 'Back')} ${plural(s.done.length, 'item')} · ${plural(s.done.reduce((n, r) => n + r.taken, 0), 'unit')}</summary>${s.done.map(r => item(r, false)).join('')}</details>` : ''}`}
     <div class="stick">
       <button class="btn" data-act="report">${ic('mail')}Email report</button>
-      ${s.out ? `<a class="btn primary" href="#/log?type=back&project=${p.id}">${ic('down')}Bring items back</a>` : `<button class="btn ${p.finished ? '' : 'primary'}" data-act="finish">${p.finished ? 'Reopen project' : 'Mark finished'}</button>`}
+      ${s.out ? `<a class="btn primary" href="#/log?type=back&project=${p.id}">${ic('down')}Bring items back</a>` : `<button class="btn ${p.finished ? '' : 'primary'}" data-act="finish">${p.finished ? 'Reopen job' : 'Mark finished'}</button>`}
     </div>`;
   return {
     tab: 'projects', modal: true, html,
@@ -613,8 +682,8 @@ VIEWS.share = () => {
     <section class="card"><h2>Send your inventory</h2>
       ${opt('changes', 'Changes since last send', `${plural(unsent, 'change')}`)}
       ${opt('everything', `Everything for ${esc(h.name)}`, `${plural(all.items, 'item')} · ${plural(all.movements, 'movement')}`)}
-      ${M.projects().length ? opt('project', 'One project', 'Its movements and the items involved') : ''}
-      ${H.kind === 'project' ? `<label class="field"><span>Project</span><select data-project>${M.projects().map(p => `<option value="${p.id}" ${H.project === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
+      ${M.projects().length ? opt('project', 'One job', 'Its movements and the items involved') : ''}
+      ${H.kind === 'project' ? `<label class="field"><span>Job</span><select data-project>${M.projects().map(p => `<option value="${p.id}" ${H.project === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
       <p class="filerow">${ic('file')}<span class="mono">${esc(ex.name)}</span><small>${ex.records ? `${plural(ex.records, 'row')} · ${Math.max(1, Math.round(ex.size / 1024))} KB` : 'empty'}</small></p>
       <button class="btn primary" data-act="email" ${ex.records ? '' : 'disabled'}>${ic('mail')}Email CSV</button>
       <p class="sub center">Opens your share sheet or mail app with the file.</p>
@@ -665,9 +734,17 @@ VIEWS.share = () => {
 
 /* ---------- Add / edit item ---------- */
 
-VIEWS.item = ([id]) => {
+const detailRow = (k = '', v = '') => `<div class="two drow"><label class="field"><span>Detail</span><input name="xk" value="${esc(k)}" placeholder="e.g. Lid colour" autocomplete="off"></label><label class="field"><span>Value</span><input name="xv" value="${esc(v)}" placeholder="e.g. Orange" autocomplete="off"></label></div>`;
+const detailFields = extra => `<div id="details">${[...extra, ['', '']].map(([k, v]) => detailRow(k, v)).join('')}</div><button type="button" class="textbtn" data-act="adddetail">${ic('plus')}Add another detail</button>`;
+function readDetails(form) {
+  const ks = [...form.querySelectorAll('[name=xk]')], vs = [...form.querySelectorAll('[name=xv]')];
+  return ks.map((k, i) => [k.value.trim(), (vs[i]?.value || '').trim()]).filter(([k]) => k);
+}
+
+VIEWS.item = ([id], q = {}) => {
   const a = id !== 'new' ? M.byId('assets', id) : null;
-  const v = a || { name: '', brand: '', model: '', serial: '', qty: 1, condition: 'Good', roomId: A.room || M.rooms()[0]?.id || '', notes: '' };
+  const ldc = M.isLdc();
+  const v = a || { name: '', brand: '', model: '', serial: '', qty: 1, condition: 'Good', roomId: q.bin || A.room || roomChoices()[0]?.[0] || '', notes: '', extra: [] };
   const html = `
     <header class="top bar"><a class="textbtn" data-act="cancel">Cancel</a><b>${a ? 'Edit item' : 'Add item'}</b><span></span></header>
     <form>
@@ -682,9 +759,10 @@ VIEWS.item = ([id]) => {
       <div class="field"><span>Condition</span><div class="opts four">${['Excellent', 'Good', 'Fair', 'Poor'].map(c => `<label><input type="radio" name="condition" value="${c}" ${v.condition === c ? 'checked' : ''}><span>${c}</span></label>`).join('')}</div></div>
     </section>
     <section class="card"><h2>Where does it live?</h2>
-      <div class="field"><span>Home room</span><div class="opts">${M.rooms().map(r => `<label><input type="radio" name="roomId" value="${r.id}" ${v.roomId === r.id ? 'checked' : ''}><span>${esc(r.name)}</span></label>`).join('')}</div></div>
-      <label class="field"><span>Or a new room</span><input name="newRoom" placeholder="Type a room name to add it"></label>
+      <div class="field"><span>${ldc ? 'Bin or place' : 'Home room'}</span><div class="opts">${roomChoices().map(([rid, label]) => `<label><input type="radio" name="roomId" value="${rid}" ${v.roomId === rid ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('')}</div></div>
+      <label class="field"><span>${ldc ? 'Or a new place' : 'Or a new room'}</span><input name="newRoom" placeholder="${ldc ? 'Type a place name to add it' : 'Type a room name to add it'}"></label>
     </section>
+    <section class="card"><h2>Your own details</h2><p class="sub">Anything else worth keeping, like a colour, an owner or a service date.</p>${detailFields(M.readExtra(v.extra))}</section>
     <section class="card"><h2>Notes</h2>
       <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Cables, cases or anything taped to it">${esc(v.notes)}</textarea></label>
       <p class="sub">You can add a reference photo from the item's page after saving.</p>
@@ -694,11 +772,12 @@ VIEWS.item = ([id]) => {
       ${a ? '' : '<button class="textbtn" name="go" value="again">Save and add another</button>'}
       <small>Saved on this device.</small>
     </div></form>`;
-  const leave = () => go(a ? `#/asset/${a.id}` : '#/assets');
+  const leave = () => go(a ? `#/asset/${a.id}` : q.bin ? `#/bin/${q.bin}` : '#/assets');
   return {
     tab: 'assets', modal: true, html,
     on: {
       cancel: leave,
+      adddetail: () => $('#details').insertAdjacentHTML('beforeend', detailRow()),
       qty: el => { const i = el.parentElement.querySelector('input'); i.value = Math.max(1, (parseInt(i.value, 10) || 1) + +el.dataset.d); },
     },
     submit: async (form, e) => {
@@ -707,7 +786,7 @@ VIEWS.item = ([id]) => {
       if (f.newRoom.trim()) roomId = (await M.addRoom(f.newRoom.trim())).id;
       const saved = await M.saveAsset({
         name: f.name.trim(), brand: f.brand.trim(), model: f.model.trim(), serial: f.serial.trim(),
-        qty: Math.max(1, parseInt(f.qty, 10) || 1), condition: f.condition || 'Good', roomId, notes: f.notes.trim(),
+        qty: Math.max(1, parseInt(f.qty, 10) || 1), condition: f.condition || 'Good', roomId, notes: f.notes.trim(), extra: readDetails(form),
         lastInventoried: a?.lastInventoried || new Date().toISOString().slice(0, 10),
       }, a);
       toast('Saved.');
@@ -721,10 +800,11 @@ VIEWS.item = ([id]) => {
 let U = { rooms: ['Auditorium', 'Stage', 'Sound Console', 'Foyer'], sheet: null, file: '', mode: 'empty', name: '', code: '', user: '' };
 
 VIEWS.setup = (_, q) => {
-  const first = !M.hall();
+  const first = !M.S.halls.length;
   const html = `
-    <header class="top">${first ? '<span class="eyebrow">LDC Inventory</span>' : `<a class="backlink" href="#/home">${ic('back')}Home</a>`}</header>
-    <h1>Set up your hall</h1>
+    <header class="top"><a class="backlink" href="#/start">${ic('back')}Start</a></header>
+    <span class="eyebrow">Project inventory</span>
+    <h1>Set up a Kingdom Hall project</h1>
     <p class="sub">Everything you enter stays on this ${deviceName()}. No account needed.</p>
     <form>
     <section class="card"><h2>1 · Your hall</h2>
@@ -795,13 +875,231 @@ VIEWS.setup = (_, q) => {
   };
 };
 
+/* ---------- LDC inventory: setup, bins, labels, scanning ---------- */
+
+let LU = { places: ['Connex A'] };
+
+VIEWS.ldcsetup = () => {
+  const html = `
+    <header class="top"><a class="backlink" href="#/start">${ic('back')}Start</a></header>
+    <span class="eyebrow">LDC inventory</span>
+    <h1>Set up LDC inventory</h1>
+    <p class="sub">Our team's own tools and equipment. Everything you enter stays on this ${deviceName()}.</p>
+    <form>
+    <section class="card"><h2>1 · You</h2>
+      <label class="field"><span>Your name</span><input name="user" value="${esc(M.S.meta.userName || '')}" autocomplete="name" required><small>Shown on the movements you log.</small></label>
+    </section>
+    <section class="card"><h2>2 · Places</h2><p class="sub">Where LDC equipment is stored, like each Connex. You add the bins inside them next.</p>
+      <div class="chips wrap">${LU.places.map((r, i) => `<button type="button" class="fchip" data-act="rmplace" data-i="${i}" aria-label="Remove ${esc(r)}">${esc(r)} ${ic('x')}</button>`).join('')}</div>
+      <div class="addrow"><input id="newplace" placeholder="Add a place, e.g. Connex B" aria-label="Add a place"><button type="button" class="btn small" data-act="addplace">Add</button></div>
+    </section>
+    <section class="card hint"><h2>Already set up on another device?</h2>
+      <p class="sub">Open the LDC inventory CSV that device sent you and this one will match it. Set LDC inventory up once, then share it this way, so every device has the same bins.</p>
+      <label class="btn">${ic('file')}Open a CSV file<input type="file" accept=".csv,text/csv" data-other hidden></label>
+    </section>
+    <div class="stick col"><button class="btn primary">Finish setup</button><small>You can add places later too.</small></div>
+    </form>`;
+  return {
+    bare: true, html,
+    on: {
+      rmplace: el => { LU.places.splice(+el.dataset.i, 1); render(); },
+      addplace: () => { const v = $('#newplace').value.trim(); if (v && !LU.places.includes(v)) { LU.places.push(v); render(); } },
+    },
+    change: async el => {
+      if (el.dataset.other === undefined || !el.files[0]) return;
+      try {
+        const plan = M.analyzeImport(await readFile(el.files[0]));
+        if (plan.kind !== 'app' || !plan.hallId) throw new Error('That file did not come from this app.');
+        await M.applyImport(plan, el.files[0].name);
+        await M.setMeta('hallId', plan.hallId);
+        toast(`${plan.hallName} is ready on this device.`); go('#/home');
+      } catch (e) { toast(e.message || 'That file could not be read.'); }
+    },
+    submit: async form => {
+      if (M.ldcSpace()) { await M.setMeta('hallId', M.ldcSpace().id); return go('#/home'); }
+      if (!LU.places.length) return toast('Add at least one place, like Connex A.');
+      await M.createLdc({ userName: form.user.value.trim(), placeNames: LU.places });
+      persist();
+      LU = { places: ['Connex A'] };
+      toast('LDC inventory is set up. Add your bins next.'); go('#/bins');
+    },
+  };
+};
+
+const binUrl = b => `${location.origin}${location.pathname}#/bin/${b.id}`;
+function qrSvg(text) {
+  const q = qrcode(0, 'M');
+  q.addData(text); q.make();
+  return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+}
+
+VIEWS.bins = () => {
+  if (!M.isLdc()) return VIEWS.home();
+  const count = id => M.assets().filter(a => a.roomId === id).length;
+  const binRow = b => `<a class="row" href="#/bin/${b.id}"><span class="tagc">${esc(b.tag)}</span><span><b>${esc(b.name)}</b><small>${plural(count(b.id), 'thing')}</small></span>${ic('chev')}</a>`;
+  const loose = M.bins().filter(b => !M.byId('rooms', b.parentId));
+  const html = `
+    <header class="top"><div><h1>Bins and places</h1><p class="sub">${plural(M.bins().length, 'bin')} in ${plural(M.places().length, 'place')}</p></div></header>
+    ${M.places().map(p => `
+      <h3 class="sec">${esc(p.name)} · ${plural(M.bins(p.id).length, 'bin')}</h3>
+      <section class="card list">${M.bins(p.id).map(binRow).join('')}
+        <a class="row addrowlink" href="#/binedit/new?place=${p.id}">${ic('plus')}<span><b>Add a bin to ${esc(p.name)}</b></span></a></section>`).join('')}
+    ${loose.length ? `<h3 class="sec">Not in a place</h3><section class="card list">${loose.map(binRow).join('')}</section>` : ''}
+    <form class="card"><label class="field"><span>Add a place</span><input name="place" placeholder="e.g. Connex B" required></label><button class="btn small">Add place</button></form>
+    ${M.bins().length ? `<a class="btn" href="#/labels/all">${ic('print')}Print all bin labels</a>` : ''}`;
+  return {
+    tab: 'more', html,
+    submit: async form => { await M.addRoom(form.place.value.trim()); toast('Place added.'); render(); },
+  };
+};
+
+VIEWS.bin = ([id]) => {
+  const b = M.byId('rooms', id);
+  if (!b || b.kind !== 'bin') { setTimeout(() => toast('That bin is not on this device.'), 0); return VIEWS.start(); }
+  if (b.hallId !== M.hall()?.id) { M.setMeta('hallId', b.hallId).then(render); return { modal: true, html: '' }; }
+  const items = M.assets().filter(a => a.roomId === b.id);
+  const st = new Map(items.map(a => [a.id, M.assetState(a)]));
+  const units = items.reduce((n, a) => n + a.qty, 0), out = items.reduce((n, a) => n + st.get(a.id).out, 0);
+  const place = M.byId('rooms', b.parentId);
+  const extra = M.readExtra(b.extra);
+  const canTake = items.some(a => st.get(a.id).inPlace);
+  const html = `
+    <header class="top bar"><a class="backlink" href="#/home">${ic('back')}LDC home</a>${isOpen() ? `<a class="textbtn" href="#/binedit/${b.id}">Edit</a>` : '<span></span>'}</header>
+    <div class="binhead">
+      <div><span class="tagc big">${esc(b.tag)}</span><h1>${esc(b.name)}</h1><p class="sub">${place ? `In ${esc(place.name)}` : 'Not in a place'}</p></div>
+      <div class="binqr" role="img" aria-label="QR code for ${esc(b.tag)}">${qrSvg(binUrl(b))}</div>
+    </div>
+    ${items.length ? (out ? chip('out', `${out} of ${plural(units, 'thing')} ${out === 1 ? 'is' : 'are'} out`) : chip('in', `All ${plural(units, 'thing')} in the bin`)) : ''}
+    <section class="card list">${items.map(a => {
+      const s = st.get(a.id);
+      return `<a class="row" href="#/asset/${a.id}"><span><b>${esc(a.name)}</b><small><span class="mono">${esc(a.assetId)}</span> · qty ${a.qty}</small></span>${s.out ? chip('out', s.out === a.qty ? s.where : `${s.out} at ${s.where}`) : chip('in', 'In the bin')}</a>`;
+    }).join('') || '<p class="empty">Nothing is in this bin yet.</p>'}</section>
+    ${extra.length ? `<section class="card kv">${extra.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</section>` : ''}
+    ${isOpen() ? `<div class="actions row2"><a class="btn" href="#/item/new?bin=${b.id}">${ic('plus')}Add item</a><a class="btn" href="#/labels/${b.id}">${ic('print')}Print label</a></div>` : ''}
+    ${out || canTake ? `<div class="stick">
+      ${out ? `<a class="btn" href="#/log?type=back&bin=${b.id}">${ic('down')}Bring back</a>` : ''}
+      ${canTake ? `<a class="btn primary grow" href="#/log?type=out&bin=${b.id}">${ic('up')}Take things out</a>` : ''}
+    </div>` : ''}`;
+  return { tab: 'assets', modal: true, html };
+};
+
+VIEWS.binedit = ([id], q) => {
+  const b = id !== 'new' ? M.byId('rooms', id) : null;
+  const v = b || { name: '', tag: M.nextBinTag(), parentId: q.place || M.places()[0]?.id || '', extra: [] };
+  const html = `
+    <header class="top bar"><a class="textbtn" href="${b ? `#/bin/${b.id}` : '#/bins'}">Cancel</a><b>${b ? 'Edit bin' : 'Add a bin'}</b><span></span></header>
+    <form>
+    <section class="card">
+      <label class="field"><span>What's in it <em>Required</em></span><input name="name" value="${esc(v.name)}" placeholder="e.g. Extension cords" required autocomplete="off"></label>
+      <label class="field"><span>Bin number</span><input name="tag" class="mono" value="${esc(v.tag)}" required autocomplete="off"><small>Printed on the label with its QR code.</small></label>
+      <div class="field"><span>Which place is it in?</span><div class="opts">${M.places().map(p => `<label><input type="radio" name="parentId" value="${p.id}" ${v.parentId === p.id ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}</div></div>
+    </section>
+    <section class="card"><h2>Your own details</h2>${detailFields(M.readExtra(v.extra))}</section>
+    <div class="stick col"><button class="btn primary">Save bin</button></div>
+    </form>`;
+  return {
+    tab: 'more', modal: true, html,
+    on: { adddetail: () => $('#details').insertAdjacentHTML('beforeend', detailRow()) },
+    submit: async form => {
+      const tag = form.tag.value.trim().toUpperCase();
+      const clash = M.binByTag(tag);
+      if (clash && clash.id !== b?.id) return toast(`${tag} is already used by another bin.`);
+      const saved = await M.saveBin({ name: form.name.value.trim(), tag, parentId: form.parentId?.value || '', extra: readDetails(form) }, b);
+      toast('Bin saved.'); go(`#/bin/${saved.id}`);
+    },
+  };
+};
+
+VIEWS.labels = ([id]) => {
+  const list = id === 'all' ? M.bins() : [M.byId('rooms', id)].filter(Boolean);
+  const html = `
+    <header class="top bar noprint"><a class="backlink" href="${id === 'all' ? '#/bins' : `#/bin/${id}`}">${ic('back')}Back</a><button class="btn small primary" data-act="print">${ic('print')}Print</button></header>
+    <p class="sub noprint">Stick each label on the outside of its bin, where a phone can see it. Scanning it in the app opens that bin.</p>
+    <div class="labels">${list.map(b => `<div class="label"><div class="lqr">${qrSvg(binUrl(b))}</div><div><b>${esc(b.tag)}</b><span>${esc(b.name)}</span><small>${esc(M.byId('rooms', b.parentId)?.name || '')} · LDC inventory</small></div></div>`).join('')}</div>`;
+  return { tab: 'more', modal: true, html, on: { print: () => window.print() } };
+};
+
+let scanStream = null, scanRaf = 0, scanStop = true;
+function stopScan() {
+  scanStop = true;
+  cancelAnimationFrame(scanRaf);
+  scanStream?.getTracks().forEach(t => t.stop());
+  scanStream = null;
+}
+function loadJsQR() {
+  return window.jsQR ? Promise.resolve(window.jsQR) : new Promise((res, rej) => {
+    const s = Object.assign(document.createElement('script'), { src: 'js/vendor/jsQR.js' });
+    s.onload = () => res(window.jsQR); s.onerror = rej; document.head.append(s);
+  });
+}
+function binFromText(t) {
+  const m = String(t).match(/#\/bin\/([\w-]+)/);
+  const b = m ? M.byId('rooms', m[1]) : M.binByTag(/^\d+$/.test(String(t).trim()) ? `BIN-${String(t).trim().padStart(3, '0')}` : t);
+  return b?.kind === 'bin' ? b : null;
+}
+async function startScan() {
+  scanStop = false;
+  const msg = $('#scanmsg'), video = $('#cam');
+  const say = t => { if (msg) msg.textContent = t; };
+  if (!navigator.mediaDevices?.getUserMedia) return say('This browser cannot use the camera here. Type the bin number below.');
+  try { scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
+  catch { return say('The camera is not available. Allow camera access, or type the bin number below.'); }
+  if (scanStop) return stopScan(); // left the screen while the camera was asking
+  video.srcObject = scanStream;
+  await video.play().catch(() => {});
+  let detector = null;
+  try { if ('BarcodeDetector' in window) detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch { detector = null; }
+  const decode = detector ? null : await loadJsQR().catch(() => null);
+  if (!detector && !decode) return say('The scanner could not start. Type the bin number below.');
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const tick = async () => {
+    if (scanStop) return;
+    if (video.readyState >= 2 && video.videoWidth) {
+      let text = '';
+      if (detector) { try { text = (await detector.detect(video))[0]?.rawValue || ''; } catch { text = ''; } }
+      else {
+        const k = Math.min(1, 640 / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * k); canvas.height = Math.round(video.videoHeight * k);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        text = decode(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })?.data || '';
+      }
+      if (text && !scanStop) {
+        const b = binFromText(text);
+        if (b) { stopScan(); return go(`#/bin/${b.id}`); }
+        say('That code is not a bin label from this app.');
+      }
+    }
+    scanRaf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+VIEWS.scan = () => {
+  const html = `
+    <header class="top bar"><a class="textbtn" href="#/home">Cancel</a><b>Scan a bin</b><span></span></header>
+    <div class="scanbox"><video id="cam" playsinline muted></video><span class="scanframe" aria-hidden="true"></span></div>
+    <p class="sub center" id="scanmsg" role="status">Point the camera at the QR code on the bin's label.</p>
+    <form class="card"><label class="field"><span>Or type the bin number</span><input name="tag" class="mono" placeholder="BIN-014" autocomplete="off" autocapitalize="characters" required></label><button class="btn">Open bin</button></form>`;
+  return {
+    modal: true, html,
+    mount: () => { startScan(); },
+    unmount: stopScan,
+    submit: form => {
+      const b = binFromText(form.tag.value);
+      if (!b) return toast(`No bin ${form.tag.value.trim()} in LDC inventory.`);
+      stopScan(); go(`#/bin/${b.id}`);
+    },
+  };
+};
+
 /* ---------- Coordinator PIN ---------- */
 
 let pinEntry = '', pinError = '';
 
 VIEWS.pin = () => {
   const html = `
-    <header class="top bar"><a class="textbtn" href="#/home">Cancel</a><span></span></header>
+    <header class="top bar"><a class="textbtn" href="${M.hall() ? '#/home' : '#/start'}">Cancel</a><span></span></header>
     <div class="pinpad">
       <span class="pinlock">${ic('lock')}</span>
       <h1>Coordinator PIN</h1>
@@ -877,6 +1175,9 @@ window.addEventListener('hashchange', render);
 let wasWide = wide();
 window.addEventListener('resize', () => { if (wide() !== wasWide) { wasWide = wide(); render(); } });
 
-M.load().then(render).catch(e => { $('#app').innerHTML = `<p class="boot">This browser would not open on-device storage (${esc(e?.message || e)}). Private browsing windows often block it.</p>`; });
+M.load().then(() => {
+  if (!location.hash.startsWith('#/bin/')) history.replaceState(null, '', '#/start');
+  render();
+}).catch(e => { $('#app').innerHTML = `<p class="boot">This browser would not open on-device storage (${esc(e?.message || e)}). Private browsing windows often block it.</p>`; });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
