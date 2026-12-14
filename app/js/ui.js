@@ -972,7 +972,8 @@ VIEWS.bin = ([id]) => {
     ${items.length ? (out ? chip('out', `${out} of ${plural(units, 'thing')} ${out === 1 ? 'is' : 'are'} out`) : chip('in', `All ${plural(units, 'thing')} in the bin`)) : ''}
     <section class="card list">${items.map(a => {
       const s = st.get(a.id);
-      return `<a class="row" href="#/asset/${a.id}"><span><b>${esc(a.name)}</b><small><span class="mono">${esc(a.assetId)}</span> · qty ${a.qty}</small></span>${s.out ? chip('out', s.out === a.qty ? s.where : `${s.out} at ${s.where}`) : chip('in', 'In the bin')}</a>`;
+      // The status sits under the name: a long place name beside it would squeeze the item's name.
+      return `<a class="row binrow" href="#/asset/${a.id}"><span><b>${esc(a.name)}</b><small><span class="mono">${esc(a.assetId)}</span> · qty ${a.qty}</small>${s.out ? chip('out', s.out === a.qty ? s.where : `${s.out} at ${s.where}`) : chip('in', 'In the bin')}</span>${ic('chev')}</a>`;
     }).join('') || '<p class="empty">Nothing is in this bin yet.</p>'}</section>
     ${extra.length ? `<section class="card kv">${extra.map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</section>` : ''}
     ${isOpen() ? `<div class="actions row2"><a class="btn" href="#/item/new?bin=${b.id}">${ic('plus')}Add item</a><a class="btn" href="#/labels/${b.id}">${ic('print')}Print label</a></div>` : ''}

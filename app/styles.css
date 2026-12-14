@@ -349,3 +349,7 @@ button.row { width: 100%; background: none; border: 0; border-top: 1px solid var
   .labels { grid-template-columns: repeat(2, 1fr); }
   .label { border: 1px dashed #999; }
 }
+.binrow .chip { align-self: flex-start; margin-top: 6px; }
+/* bottom-bar buttons size to their words, so a short button never wraps; the main one takes the rest */
+.stick .btn { flex: 1 1 auto; white-space: nowrap; }
+.stick .btn.grow { flex: 3 1 auto !important; }
