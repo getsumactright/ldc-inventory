@@ -143,8 +143,9 @@ The owner asked for an interface a non-technical person cannot get lost in (2026
 
 - Asset IDs are `LDC-<hall code>-<4 digits>`, e.g. `LDC-CDR-0042`. This format is a
   placeholder; LDC may have its own convention.
-- UI copy is plain and short. There is no online mode, so never add "offline" badges, sync
-  wording, or bin/zone/tray labels. Status is always a word plus an icon, never colour alone.
+- UI copy is plain and short. There is no online mode, so never add "offline" badges or sync
+  wording. Bins belong to the LDC side only; do not add bin, zone or tray labels to Project
+  inventory. Status is always a word plus an icon, never colour alone.
 - Tap targets are at least 48px. Colours and radii are the CSS variables at the top of
   `app/styles.css`; they match `.stitch/DESIGN.md`.
 - All paths in `app/` are relative, because the site is served from `/ldc-inventory/`.
