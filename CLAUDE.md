@@ -41,6 +41,12 @@ Store app for iPhones (TestFlight meanwhile) and Google Play closed testing for 
   address (`SITE`), so labels printed anywhere match.
 - `app/privacy.html` is the privacy policy page the App Store listing links to.
 - Icons are generated from `assets/icon-only.png` with `npx @capacitor/assets generate`.
+- TestFlight: App Store Connect app record created by the owner 2026-12-14; first upload
+  **1.0 (2612141857)** the same day. Each upload needs a higher build number (a UTC stamp,
+  `date -u +%y%m%d%H%M`). After `npx cap sync ios`:
+  `xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath <dir>/LDC-<build>.xcarchive CURRENT_PROJECT_VERSION=<build> -allowProvisioningUpdates archive`,
+  then `xcodebuild -exportArchive -archivePath <that archive> -exportOptionsPlist ios/ExportOptions-TestFlight.plist -exportPath <dir> -allowProvisioningUpdates`
+  (this uploads; needs Xcode signed in to the team).
 
 ## Two tiers: Project inventory and LDC inventory (2026-12-14)
 
