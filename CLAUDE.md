@@ -42,7 +42,8 @@ Store app for iPhones (TestFlight meanwhile) and Google Play closed testing for 
 - `app/privacy.html` is the privacy policy page the App Store listing links to.
 - Icons are generated from `assets/icon-only.png` with `npx @capacitor/assets generate`.
 - TestFlight: App Store Connect app record created by the owner 2026-12-14; first upload
-  **1.0 (2612141857)** the same day. Each upload needs a higher build number (a UTC stamp,
+  **1.0 (2612141857)** the same day; then **1.0 (2612280459)** on 2026-12-28 UTC (item photo on the
+  Add item form, compact photo row with full-screen view, Make / Model # / Serial # labels). Each upload needs a higher build number (a UTC stamp,
   `date -u +%y%m%d%H%M`). After `npx cap sync ios`:
   `xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath <dir>/LDC-<build>.xcarchive CURRENT_PROJECT_VERSION=<build> -allowProvisioningUpdates archive`,
   then `xcodebuild -exportArchive -archivePath <that archive> -exportOptionsPlist ios/ExportOptions-TestFlight.plist -exportPath <dir> -allowProvisioningUpdates`
@@ -111,7 +112,8 @@ laptop width (1100 and up, where Assets becomes a list with a detail panel).
 - Every record written on this device gets an increasing `seq`. "Changes since last send"
   exports records whose `seq` is above the last sent one. Imported records get `seq` 0 so
   they are not counted as unsent.
-- Reference photos stay on the device and are not part of the CSV.
+- Reference photos stay on the device and are not part of the CSV. They can be added on the Add/Edit item
+  form or the item's page (a thumbnail row; tapping the thumbnail opens a full-screen view).
 
 ## CSV exchange format
 
