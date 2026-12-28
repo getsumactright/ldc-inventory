@@ -157,7 +157,8 @@ function render() {
   let name = parts[0] || 'start';
   if (!VIEWS[name] || (!M.hall() && !['start', 'halls', 'setup', 'ldcsetup'].includes(name))) name = 'start';
   current?.unmount?.();
-  const gated = M.hall() && (GATED.has(name) || (name === 'log' && q.type === 'move'));
+  const fromTakeOut = name === 'item' && parts[1] === 'new' && q.ret === 'log';
+  const gated = M.hall() && !fromTakeOut && (GATED.has(name) || (name === 'log' && q.type === 'move'));
   if (gated && isOpen()) unlockedAt = Date.now();
   const view = gated && !isOpen() ? VIEWS.pin() : VIEWS[name](parts.slice(1), q);
   current = view;
@@ -509,7 +510,8 @@ VIEWS.log = (_, q) => {
       <button class="choice in" data-act="all">${ic('check')}<b>Everything that is out</b><small>${plural(cands.reduce((x, c) => x + c.max, 0), 'thing')}</small></button>
       <button class="choice plain" data-act="some">${ic('box')}<b>Only some of it</b><small>Choose which ones</small></button>`,
     items: () => `
-      <label class="search">${ic('search')}<input type="search" data-lq placeholder="Find an item" value="${esc(L.q)}"></label>
+      <div class="pickbar"><label class="search">${ic('search')}<input type="search" data-lq placeholder="Find an item" value="${esc(L.q)}"></label>
+      ${L.type === 'out' ? `<button type="button" class="btn addpick" data-act="additem">${ic('plus')}Add item</button>` : ''}</div>
       <section class="card list" id="picks">${logItems()}</section>`,
     where: () => `
       <div class="tiles one">${dests.map(([d, sub, hid]) => `<button type="button" class="tile ${L.to === d ? 'on' : ''}" data-act="to" data-v="${esc(d)}" data-h="${hid || ''}"><b>${esc(d)}</b><small>${sub}</small></button>`).join('')}</div>
@@ -545,6 +547,8 @@ VIEWS.log = (_, q) => {
       cancel: leave,
       all: () => { L.all = true; L.sel = {}; for (const c of logCandidates()) L.sel[c.a.id] = c.max; L.step = 'who'; redraw(); },
       some: () => { L.all = false; L.sel = {}; L.step = 'items'; redraw(); },
+      // A new item saved from here comes back already ticked (see VIEWS.item, ret=log).
+      additem: () => go(`#/item/new?ret=log${L.bin ? '&bin=' + L.bin : ''}`),
       next: () => { L.step = steps[i + 1]; L.q = ''; render(); },
       back: () => { L.step = steps[i - 1]; if (L.step === 'how') L.all = false; render(); },
       toggle: el => { const id = el.dataset.id; if (id in L.sel) delete L.sel[id]; else L.sel[id] = +el.dataset.max; redraw(); },
@@ -810,7 +814,8 @@ VIEWS.item = ([id], q = {}) => {
       ${a ? '' : '<button class="textbtn" name="go" value="again">Save and add another</button>'}
       <small>Saved on this device.</small>
     </div></form>`;
-  const leave = () => go(a ? `#/asset/${a.id}` : q.bin ? `#/bin/${q.bin}` : '#/assets');
+  const toFlow = q.ret === 'log' && L.key;
+  const leave = () => go(toFlow ? L.key : a ? `#/asset/${a.id}` : q.bin ? `#/bin/${q.bin}` : '#/assets');
   let photo = null;
   return {
     tab: 'assets', modal: true, html,
@@ -836,8 +841,9 @@ VIEWS.item = ([id], q = {}) => {
         lastInventoried: a?.lastInventoried || new Date().toISOString().slice(0, 10),
       }, a);
       if (photo) await M.savePhoto(saved, photo);
-      toast('Saved.');
-      if (e.submitter?.value === 'again') render(); else go(`#/asset/${saved.id}`);
+      if (toFlow) L.sel[saved.id] = saved.qty;
+      toast(toFlow ? 'Saved and added to what you are taking.' : 'Saved.');
+      if (e.submitter?.value === 'again') render(); else go(toFlow ? L.key : `#/asset/${saved.id}`);
     },
   };
 };

@@ -363,3 +363,8 @@ button.row { width: 100%; background: none; border: 0; border-top: 1px solid var
 /* inside the phone apps the page reaches the top of the screen: keep clear of the clock and camera */
 .shell { padding-top: env(safe-area-inset-top); }
 @media (min-width: 900px) { .nav { padding-top: max(18px, env(safe-area-inset-top)); } }
+
+/* "Add item" beside the search box on the take-out list */
+.pickbar { display: flex; gap: 8px; align-items: stretch; }
+.pickbar .search { flex: 1; min-width: 0; }
+.addpick { flex: none; padding: 0 14px; white-space: nowrap; }

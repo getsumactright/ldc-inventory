@@ -146,6 +146,8 @@ The owner asked for an interface a non-technical person cannot get lost in (2026
   See everything and "Send my changes". It is stored salted and hashed in `meta.pin` on the
   device, is not part of the CSV, auto-locks after 10 minutes, and can be removed by typing the
   hall name. It is a convenience lock, not security. Put any new coordinator screen in `GATED`.
+  One exception: "Add item" beside the search box on the take-out list (`#/item/new?ret=log`) opens without
+  the PIN, so volunteers can add a missing thing while taking it out; the new item comes back ticked.
 
 ## Conventions
 
