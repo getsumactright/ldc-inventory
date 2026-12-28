@@ -215,11 +215,18 @@ select.fchip { appearance: none; -webkit-appearance: none; padding-right: 30px; 
 .warnrow, .warnrow b { color: var(--amber-deep); }
 
 /* asset detail */
-.photo { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 130px; border: 1.5px dashed var(--line); border-radius: var(--r-card); color: var(--slate); cursor: pointer; overflow: hidden; position: relative; }
-.photo.has { border-style: solid; border-width: 1px; }
-.photo img { width: 100%; max-height: 320px; object-fit: cover; display: block; }
-.photo b { color: var(--ink); }
-.photo-change { position: absolute; right: 8px; bottom: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; font-size: 13px; font-weight: 600; color: var(--ink); }
+.photo { display: flex; align-items: center; gap: 12px; min-height: 72px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.photo .ptext { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.photo .ptext b { color: var(--ink); }
+.photo .ptext small { color: var(--slate); }
+.photo .thumb { flex: none; width: 64px; height: 64px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; background: var(--surface); cursor: zoom-in; }
+.photo .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo .pchange { flex: none; min-height: 48px; display: inline-flex; align-items: center; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; font-weight: 600; color: var(--ink); cursor: pointer; }
+.photo .pempty { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; color: var(--slate); cursor: pointer; }
+.photo:has(.pempty) { border-style: dashed; border-width: 1.5px; }
+.lightbox { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: calc(56px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom)); background: rgba(10, 12, 16, 0.92); cursor: zoom-out; }
+.lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.lbclose { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 12px; min-height: 48px; padding: 0 18px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.16); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .kv { padding: 0 16px; gap: 0; }
 .kv div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line-soft); }
 .kv div:first-child { border-top: 0; }

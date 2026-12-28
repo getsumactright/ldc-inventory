@@ -334,7 +334,7 @@ function parseDate(s) {
 }
 
 export function parseSheet(rows) {
-  let hi = rows.findIndex(r => r.some(c => /item|description/i.test(c)) && r.some(c => /qty|quant|brand|serial/i.test(c)));
+  let hi = rows.findIndex(r => r.some(c => /item|description/i.test(c)) && r.some(c => /qty|quant|brand|make|model|serial/i.test(c)));
   if (hi < 0) hi = 0;
   const col = re => rows[hi].findIndex(c => re.test(c));
   const ix = {

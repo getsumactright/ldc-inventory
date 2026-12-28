@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>LDC Inventory uses the camera to scan the QR code on a bin label.</string>
+	<string>LDC Inventory uses the camera to take item photos and to scan the QR code on a bin label.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

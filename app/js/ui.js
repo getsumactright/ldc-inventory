@@ -332,7 +332,7 @@ function assetsPane(selId) {
   return `
     <header class="top"><div><h1>Everything</h1><p class="sub">${esc(M.hall().name)} · ${plural(as.length, 'item')} · ${plural(units, 'unit')}</p></div>
       </header>
-    <label class="search">${ic('search')}<input type="search" data-q placeholder="Search item, brand or serial" value="${esc(A.q)}"></label>
+    <label class="search">${ic('search')}<input type="search" data-q placeholder="Search item, make, model or serial" value="${esc(A.q)}"></label>
     <div class="chips">
       ${[['all', 'All'], ['out', 'Out'], ['in', 'In place'], ['noserial', 'No serial']].map(([k, l]) => `<button class="fchip ${A.f === k ? 'on' : ''}" data-act="f" data-v="${k}">${l} ${n[k]}</button>`).join('')}
       ${room ? `<button class="fchip on" data-act="room">${esc(room.name)} ${ic('x')}</button>` : ''}
@@ -361,7 +361,7 @@ VIEWS.assets = (_, q) => {
 function assetDetail(a) {
   const st = M.assetState(a);
   const proj = st.projectId && M.byId('projects', st.projectId);
-  const rows = [['Brand', a.brand], ['Model', a.model], ['Serial', a.serial ? `<span class="mono">${esc(a.serial)}</span>` : '<i>None recorded</i>', true],
+  const rows = [['Make', a.brand], ['Model #', a.model], ['Serial #', a.serial ? `<span class="mono">${esc(a.serial)}</span>` : '<i>None recorded</i>', true],
     ['Quantity', a.qty], ['Condition', a.condition], [M.isLdc() ? 'Kept in' : 'Home room', M.roomName(a.roomId)], ['Last inventoried', fdate(a.lastInventoried)], ['Notes', a.notes],
     ...M.readExtra(a.extra)];
   return `
@@ -372,10 +372,7 @@ function assetDetail(a) {
       <p class="sub">${[a.brand, a.model, M.roomName(a.roomId)].filter(Boolean).map(esc).join(' · ')}</p>
       ${st.out ? `<p class="note">${st.out} of ${a.qty} ${a.qty === 1 ? 'unit' : 'units'} out since ${fdate(st.since)}${proj ? ' · ' + esc(proj.name) : ''}</p>` : ''}
     </section>
-    <label class="photo ${a.photo ? 'has' : ''}">
-      ${a.photo ? `<img src="${a.photo}" alt="Reference photo of ${esc(a.name)}"><span class="photo-change">Change photo</span>` : `${ic('camera')}<b>Add a reference photo</b><small>Stays on this device</small>`}
-      <input type="file" accept="image/*" data-photo hidden>
-    </label>
+    <div class="photo">${photoBox(a.photo, a.name)}</div>
     <section class="card kv">${rows.filter(r => r[1] !== '' && r[1] != null).map(([k, v, raw]) => `<div><span>${k}</span><span>${raw ? v : esc(v)}</span></div>`).join('')}</section>
     <h3 class="sec">Movement history <small>Entries cannot be edited or deleted</small></h3>
     <section class="card timeline">${st.history.map(m => {
@@ -387,6 +384,32 @@ function assetDetail(a) {
       ${st.out ? `<a class="btn primary" href="#/log?type=back&asset=${a.id}">${ic('down')}Bring back</a>` : `<a class="btn primary" href="#/log?type=out&asset=${a.id}">${ic('up')}Take out</a>`}
     </div>`;
 }
+
+// A compact row: a thumbnail you tap to see full screen, and a button to change it.
+const photoInput = '<input type="file" accept="image/*" data-photo hidden>';
+const photoBox = (src, name) => src
+  ? `<button type="button" class="thumb" data-viewphoto aria-label="Show the photo bigger"><img src="${src}" alt="Photo${name ? ' of ' + esc(name) : ''}"></button>
+     <span class="ptext"><b>Photo</b><small>Tap it to see it bigger</small></span>
+     <label class="pchange">Change${photoInput}</label>`
+  : `<label class="pempty">${ic('camera')}<span class="ptext"><b>Take or add a photo</b><small>Optional · stays on this device</small></span>${photoInput}</label>`;
+
+// Full-screen view of a photo; tap anywhere or press Escape to close.
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-viewphoto]');
+  if (!t) return;
+  const img = t.querySelector('img');
+  const box = document.createElement('div');
+  box.className = 'lightbox';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', img.alt);
+  box.innerHTML = `<img src="${img.src}" alt="${esc(img.alt)}"><button type="button" class="lbclose">Close</button>`;
+  const close = () => { box.remove(); document.removeEventListener('keydown', key); t.focus(); };
+  const key = ev => { if (ev.key === 'Escape') close(); };
+  box.addEventListener('click', close);
+  document.addEventListener('keydown', key);
+  document.body.append(box);
+  box.querySelector('.lbclose').focus();
+});
 
 async function shrinkPhoto(file) {
   const img = await createImageBitmap(file);
@@ -766,9 +789,10 @@ VIEWS.item = ([id], q = {}) => {
     <p class="filerow"><small>ASSET ID</small><span class="mono">${esc(a?.assetId || M.nextAssetId())}</span><small>${a ? '' : 'Assigned automatically'}</small></p>
     <section class="card"><h2>What is it?</h2>
       <label class="field"><span>Item name <em>Required</em></span><input name="name" value="${esc(v.name)}" required autocomplete="off"></label>
-      <div class="two"><label class="field"><span>Brand</span><input name="brand" value="${esc(v.brand)}"></label><label class="field"><span>Model</span><input name="model" value="${esc(v.model)}"></label></div>
-      <label class="field"><span>Serial number</span><input name="serial" class="mono" value="${esc(v.serial)}" placeholder="Leave blank if there is none" autocomplete="off"></label>
+      <div class="two"><label class="field"><span>Make</span><input name="brand" value="${esc(v.brand)}"></label><label class="field"><span>Model #</span><input name="model" value="${esc(v.model)}"></label></div>
+      <label class="field"><span>Serial #</span><input name="serial" class="mono" value="${esc(v.serial)}" placeholder="Leave blank if there is none" autocomplete="off"></label>
     </section>
+    <div class="photo" id="formphoto">${photoBox(a?.photo, v.name)}</div>
     <section class="card"><h2>How many and what shape?</h2>
       <div class="field"><span>Quantity</span><span class="stepper big"><button type="button" data-act="qty" data-d="-1" aria-label="One fewer">−</button><input name="qty" inputmode="numeric" value="${v.qty}" aria-label="Quantity"><button type="button" data-act="qty" data-d="1" aria-label="One more">+</button></span></div>
       <div class="field"><span>Condition</span><div class="opts four">${['Excellent', 'Good', 'Fair', 'Poor'].map(c => `<label><input type="radio" name="condition" value="${c}" ${v.condition === c ? 'checked' : ''}><span>${c}</span></label>`).join('')}</div></div>
@@ -780,7 +804,6 @@ VIEWS.item = ([id], q = {}) => {
     <section class="card"><h2>Your own details</h2><p class="sub">Anything else worth keeping, like a colour, an owner or a service date.</p>${detailFields(M.readExtra(v.extra))}</section>
     <section class="card"><h2>Notes</h2>
       <label class="field"><span>Notes</span><textarea name="notes" rows="3" placeholder="Cables, cases or anything taped to it">${esc(v.notes)}</textarea></label>
-      <p class="sub">You can add a reference photo from the item's page after saving.</p>
     </section>
     <div class="stick col">
       <button class="btn primary" name="go" value="save">Save item</button>
@@ -788,8 +811,16 @@ VIEWS.item = ([id], q = {}) => {
       <small>Saved on this device.</small>
     </div></form>`;
   const leave = () => go(a ? `#/asset/${a.id}` : q.bin ? `#/bin/${q.bin}` : '#/assets');
+  let photo = null;
   return {
     tab: 'assets', modal: true, html,
+    change: async el => {
+      if (el.dataset.photo === undefined || !el.files[0]) return;
+      try {
+        photo = await shrinkPhoto(el.files[0]);
+        $('#formphoto').innerHTML = photoBox(photo, $('form [name=name]').value.trim());
+      } catch { toast('That photo could not be read.'); }
+    },
     on: {
       cancel: leave,
       adddetail: () => $('#details').insertAdjacentHTML('beforeend', detailRow()),
@@ -804,6 +835,7 @@ VIEWS.item = ([id], q = {}) => {
         qty: Math.max(1, parseInt(f.qty, 10) || 1), condition: f.condition || 'Good', roomId, notes: f.notes.trim(), extra: readDetails(form),
         lastInventoried: a?.lastInventoried || new Date().toISOString().slice(0, 10),
       }, a);
+      if (photo) await M.savePhoto(saved, photo);
       toast('Saved.');
       if (e.submitter?.value === 'again') render(); else go(`#/asset/${saved.id}`);
     },
