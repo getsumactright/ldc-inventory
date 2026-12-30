@@ -368,3 +368,8 @@ button.row { width: 100%; background: none; border: 0; border-top: 1px solid var
 .pickbar { display: flex; gap: 8px; align-items: stretch; }
 .pickbar .search { flex: 1; min-width: 0; }
 .addpick { flex: none; padding: 0 14px; white-space: nowrap; }
+
+/* Back up: numbered steps under the button */
+.steps { margin: 12px 0 0; padding-left: 22px; color: var(--slate); font-size: 15px; }
+.steps li { margin: 4px 0; }
+a.status.send { text-decoration: none; }

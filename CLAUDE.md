@@ -82,6 +82,7 @@ app/                  the whole app, plain HTML/CSS/ES modules, no build step; t
   js/db.js            IndexedDB wrapper (database "ldc-inventory")
   js/csv.js           CSV reader and writer
   js/model.js         data, status logic, CSV export/import, spreadsheet import
+  js/backup.js        backup ZIP (CSV + photos/ + report.html + backup.json): writer, reader, restore
   js/ui.js            hash router and every screen
   sw.js               service worker (network first, cache fallback) for offline use
   sample/             made-up sample list used by the setup screen
@@ -115,6 +116,13 @@ laptop width (1100 and up, where Assets becomes a list with a detail panel).
   they are not counted as unsent.
 - Reference photos stay on the device and are not part of the CSV. They can be added on the Add/Edit item
   form or the item's page (a thumbnail row; tapping the thumbnail opens a full-screen view).
+- **Backups** (`#/backup`, More > Back up; on Home for volunteers when a PIN is set and locked): one
+  ZIP per workspace with the "Everything" CSV, `photos/<item number>.jpg`, a printable `report.html`
+  and `backup.json` (maps item ids to photo files). It goes out through the share sheet (Save to
+  Files > OneDrive) or downloads on a laptop. The coordinator collects them in one shared OneDrive
+  folder. Restore (coordinator only) previews first, adds the list like a CSV import, and gives
+  photos only to items that have none on the device. The screen is not PIN-gated so volunteers
+  can back up; its restore section is hidden while locked.
 
 ## CSV exchange format
 
@@ -168,4 +176,7 @@ The owner asked for an interface a non-technical person cannot get lost in (2026
   the share sheet, photo capture, and offline use.
 - Where a browser cannot share files, Email CSV saves the file and opens a blank email for
   the user to attach it to.
-- No way to delete an item or a hall, and no CSV export of photos.
+- No way to delete an item or a hall.
+- Automatic upload of backups to the coordinator's OneDrive is not built yet (planned: an outbox
+  that uploads on Wi-Fi through a small relay on the owner's Cloudflare account, so volunteers
+  sign in to nothing; the OneDrive is a personal Microsoft account).

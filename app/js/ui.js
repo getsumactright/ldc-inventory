@@ -1,5 +1,6 @@
 import * as M from './model.js';
 import { persist } from './db.js';
+import * as B from './backup.js';
 import qrcode from './vendor/qrcode.mjs';
 
 /* ---------- small helpers ---------- */
@@ -19,6 +20,7 @@ const PATHS = {
   swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>',
   folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
   share: '<path d="M12 15V4m0 0L8 8m4-4 4 4"/><path d="M5 12v7h14v-7"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.2 4.2 0 0 0 7 18z"/><path d="M12 15V10m0 0-2.5 2.5M12 10l2.5 2.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
   up: '<path d="M7 17 17 7M9 7h8v8"/>',
@@ -103,6 +105,23 @@ async function emailFile(name, text, subject, body) {
   location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body + `\n\n(Attach the file "${name}" from your Downloads folder.)`)}`;
   return 'downloaded';
 }
+
+// Hands a backup ZIP to the share sheet (Save to Files > OneDrive), or downloads it where files cannot be shared.
+async function shareZip(name, bytes, title) {
+  if (native) return shareNative([{ name, data: B.bytesBase64(bytes), base64: true }], title, '');
+  const file = new File([bytes], name, { type: 'application/zip' });
+  if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|Android/.test(navigator.userAgent + (navigator.maxTouchPoints > 1 ? 'iPad' : ''))) {
+    try { await navigator.share({ files: [file], title }); return 'shared'; }
+    catch (e) { if (e.name === 'AbortError') return 'cancelled'; }
+  }
+  const url = URL.createObjectURL(file);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return 'downloaded';
+}
+const readBytes = file => file.arrayBuffer().then(b => new Uint8Array(b));
+const kb = n => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
 
 /* ---------- shell and routing ---------- */
 
@@ -251,6 +270,7 @@ VIEWS.home = () => {
       : `<a class="status ${out ? 'warn' : 'good'}" href="#/assets?f=${out ? 'out' : 'all'}">${ic(out ? 'up' : 'check')}${out ? `${plural(out, 'thing')} out right now` : 'Everything is here'}</a>`}
     ${ldcHere ? `<p class="status ldc">${ic('box')}${plural(ldcHere, 'LDC thing')} here for this project</p>` : ''}`}
     ${unsent && hasPin() ? `<button class="status send" data-act="send">${ic('mail')}Send my changes (${unsent})</button>` : ''}
+    ${as.length && hasPin() && !isOpen() ? `<a class="status send" href="#/backup">${ic('cloud')}Back up list and photos</a>` : ''}
     <a class="morelink" href="#/more">${hasPin() && !isOpen() ? `${ic('lock')}Coordinator` : `${ic('menu')}More${unsent ? '<i class="dot"></i>' : ''}`}</a>`;
   return {
     tab: 'home', html,
@@ -280,6 +300,7 @@ VIEWS.more = () => {
       ${row('#/projects', 'folder', 'Jobs', 'Check that everything came back from a job')}
       ${row('#/movements', 'clock', 'History', 'Everything that was taken out or brought back')}
       ${row('#/share', 'share', 'Send or receive', unsent ? `${plural(unsent, 'change')} not sent yet` : 'Pass changes to another device by email', unsent)}
+      ${row('#/backup', 'cloud', 'Back up', B.lastBackup() ? `Last backup ${fdate(B.lastBackup().at)}` : 'Save the list and photos to OneDrive')}
     </section>
     <section class="card list">
       ${row('#/item/new', 'plus', 'Add an item', 'Put a new piece of equipment on the list')}
@@ -770,6 +791,64 @@ VIEWS.share = () => {
           H.plan = plan; H.file = el.files[0].name; render();
         } catch (e) { toast(e.message || 'That file could not be read.'); }
       }
+    },
+  };
+};
+
+/* ---------- Back up: list + photos + report as one ZIP, to save to the coordinator's OneDrive ---------- */
+
+const BK = { restore: null, file: '' };
+VIEWS.backup = () => {
+  const h = M.hall(), as = M.assets(), last = B.lastBackup();
+  const photos = as.filter(a => a.photo).length;
+  const r = BK.restore, coord = !hasPin() || isOpen();
+  const html = `
+    <header class="top"><div><h1>Back up</h1><p class="sub">${M.isLdc() ? 'LDC inventory' : esc(h.name)}</p></div></header>
+    <section class="card ${last ? 'good' : 'warn'}"><h2>${last ? `${ic('check')}Backed up ${fdate(last.at)}` : 'Not backed up yet'}</h2>
+      <p>${last ? `${plural(last.items, 'item')} and ${plural(last.photos, 'photo')} at ${new Date(last.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.` : 'Nothing from this list has been backed up on this ' + deviceName() + '.'}</p></section>
+    <section class="card"><h2>Back up now</h2>
+      <p class="sub">One file with the list, ${plural(photos, 'photo')} and a printable report of ${plural(as.length, 'item')}.</p>
+      <button class="btn primary" data-act="backup" ${as.length ? '' : 'disabled'}>${ic('cloud')}Back up list and photos</button>
+      <ol class="steps">${native || /iPhone|iPad/.test(navigator.userAgent) || navigator.maxTouchPoints > 1
+        ? '<li>Tap <b>Save to Files</b>.</li><li>Choose <b>OneDrive</b>, then the shared backup folder.</li><li>Tap <b>Save</b>. With no signal, OneDrive sends it once you are online.</li>'
+        : '<li>The file goes to your Downloads folder.</li><li>Move it into the shared OneDrive backup folder.</li>'}</ol>
+    </section>
+    ${coord ? `<section class="card"><h2>Restore from a backup</h2>
+      <p class="sub">Open a backup file to put its list and photos on this ${deviceName()}. You will see what it adds before anything is saved.</p>
+      <label class="btn">${ic('file')}Choose a backup file<input type="file" accept=".zip,application/zip" data-restore hidden></label>
+      ${r ? `<div class="preview">
+        <p class="filerow">${ic('file')}<span class="mono">${esc(BK.file)}</span></p>
+        ${r.info?.workspace?.name ? `<p class="prow">${ic('box')}<span><b>${esc(r.info.workspace.kind === 'ldc' ? 'LDC inventory' : r.info.workspace.name)}</b><small>Backed up ${fdate(r.info.made)}${r.info.by ? ' by ' + esc(r.info.by) : ''}</small></span></p>` : ''}
+        ${r.plan.hallId && r.plan.hallId !== h.id ? `<p class="prow warnrow">${ic('alert')}<span><b>This backup is for ${esc(r.plan.hallName)}</b><small>It will be added as a separate list.</small></span></p>` : ''}
+        <p class="prow goodrow">${ic('check')}<span><b>${plural(r.plan.add.length + r.plan.update.length, 'change')}</b><small>New or newer than what is here.</small></span></p>
+        <p class="prow goodrow">${ic('check')}<span><b>${plural(Object.keys(r.photos).length, 'photo')}</b><small>Added to items that have no photo here.</small></span></p>
+        <p class="prow">${ic('x')}<span><b>${r.plan.skipped} already on this ${deviceName()}</b><small>Skipped.</small></span></p>
+        <div class="actions row2"><button class="btn primary" data-act="restore">Restore</button><button class="btn" data-act="cancelrestore">Cancel</button></div>
+      </div>` : ''}
+    </section>` : ''}`;
+  return {
+    tab: 'more', html,
+    on: {
+      backup: async () => {
+        const b = B.buildBackup();
+        const res = await shareZip(b.name, b.bytes, `${M.isLdc() ? 'LDC inventory' : h.name} backup`);
+        if (res === 'cancelled') return;
+        await B.markBackedUp(b);
+        toast(res === 'downloaded' ? `Backup saved to Downloads (${kb(b.size)}). Move it into the OneDrive folder.` : `Backed up (${kb(b.size)}).`);
+        render();
+      },
+      restore: async () => {
+        const n = await B.applyBackup(BK.restore, BK.file);
+        BK.restore = null;
+        toast(`Restored ${plural(n.changes, 'change')} and ${plural(n.photos, 'photo')}.`);
+        render();
+      },
+      cancelrestore: () => { BK.restore = null; render(); },
+    },
+    change: async el => {
+      if (el.dataset.restore === undefined || !el.files[0]) return;
+      try { BK.restore = await B.readBackup(await readBytes(el.files[0])); BK.file = el.files[0].name; render(); }
+      catch (e) { toast(e.message || 'That file could not be read.'); }
     },
   };
 };
