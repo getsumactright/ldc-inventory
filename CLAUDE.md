@@ -44,7 +44,7 @@ Store app for iPhones (TestFlight meanwhile) and Google Play closed testing for 
 - TestFlight: App Store Connect app record created by the owner 2026-12-14; first upload
   **1.0 (2612141857)** the same day; then **1.0 (2612280459)** on 2026-12-28 UTC (item photo on the
   Add item form, compact photo row with full-screen view, Make / Model # / Serial # labels); then
-  **1.0 (2612280519)** the same day (Add item beside the search box on the take-out list). Each upload needs a higher build number (a UTC stamp,
+  **1.0 (2612280519)** the same day (Add item beside the search box on the take-out list); then **1.0 (2612301539)** on 2026-12-30 (backup ZIP and restore). Each upload needs a higher build number (a UTC stamp,
   `date -u +%y%m%d%H%M`). After `npx cap sync ios`:
   `xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath <dir>/LDC-<build>.xcarchive CURRENT_PROJECT_VERSION=<build> -allowProvisioningUpdates archive`,
   then `xcodebuild -exportArchive -archivePath <that archive> -exportOptionsPlist ios/ExportOptions-TestFlight.plist -exportPath <dir> -allowProvisioningUpdates`
